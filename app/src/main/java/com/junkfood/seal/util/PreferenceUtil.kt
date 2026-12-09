@@ -12,6 +12,7 @@ import com.junkfood.seal.App.Companion.context
 import com.junkfood.seal.App.Companion.isDebugBuild
 import com.junkfood.seal.App.Companion.isFDroidBuild
 import com.junkfood.seal.R
+import com.junkfood.seal.database.backup.PreferencesBackup
 import com.junkfood.seal.database.objects.CommandTemplate
 import com.junkfood.seal.download.Task
 import com.junkfood.seal.ui.theme.DEFAULT_SEED_COLOR
@@ -184,6 +185,9 @@ const val TEMPLATE_SHORTCUTS = "template_shortcuts"
 
 const val TASK_LIST = "task_list"
 const val SAVED_LINKS = "saved_links"
+const val MAX_CONCURRENCY = "max_concurrency"
+const val AUTO_RETRY_COUNT = "auto_retry_count"
+const val PLAYLIST_SKIP_DOWNLOADED = "playlist_skip_downloaded"
 
 val paletteStyles =
     listOf(
@@ -218,6 +222,7 @@ private val BooleanPreferenceDefaults =
         NOTIFICATION to true,
         EMBED_METADATA to true,
         USE_CUSTOM_AUDIO_PRESET to false,
+        PLAYLIST_SKIP_DOWNLOADED to true,
     )
 
 private val IntPreferenceDefaults =
@@ -237,6 +242,8 @@ private val IntPreferenceDefaults =
         DOWNLOAD_TYPE_INITIALIZATION to USE_PREVIOUS_SELECTION,
         YT_DLP_UPDATE_CHANNEL to YT_DLP_NIGHTLY,
         DOWNLOAD_TYPE to DownloadType.Video.ordinal,
+        MAX_CONCURRENCY to 3,
+        AUTO_RETRY_COUNT to 1,
     )
 
 private val LongPreferenceDefaults = mapOf(YT_DLP_UPDATE_INTERVAL to DEFAULT_INTERVAL)
@@ -453,6 +460,140 @@ object PreferenceUtil {
     fun getSavedLinks(): Set<String> = kv.decodeStringSet(SAVED_LINKS) ?: emptySet()
 
     fun updateSavedLinks(links: Set<String>) = kv.encode(SAVED_LINKS, links)
+
+    private val ExportableBooleanKeys =
+        listOf(
+            CUSTOM_COMMAND,
+            EXTRACT_AUDIO,
+            THUMBNAIL,
+            YT_DLP_AUTO_UPDATE,
+            DEBUG,
+            CONFIGURE,
+            AUDIO_CONVERT,
+            FORMAT_SORTING,
+            SUBDIRECTORY_EXTRACTOR,
+            SUBDIRECTORY_PLAYLIST_TITLE,
+            PLAYLIST,
+            NOTIFICATION,
+            SUBTITLE,
+            EMBED_SUBTITLE,
+            KEEP_SUBTITLE_FILES,
+            AUTO_SUBTITLE,
+            AUTO_TRANSLATED_SUBTITLES,
+            SPONSORBLOCK,
+            ARIA2C,
+            COOKIES,
+            USER_AGENT,
+            AUTO_UPDATE,
+            PRIVATE_MODE,
+            DYNAMIC_COLOR,
+            CELLULAR_DOWNLOAD,
+            RATE_LIMIT,
+            HIGH_CONTRAST,
+            DISABLE_PREVIEW,
+            PRIVATE_DIRECTORY,
+            CROP_ARTWORK,
+            EMBED_THUMBNAIL,
+            FORMAT_SELECTION,
+            VIDEO_CLIP,
+            PROXY,
+            DOWNLOAD_ARCHIVE,
+            EMBED_METADATA,
+            RESTRICT_FILENAMES,
+            AV1_HARDWARE_ACCELERATED,
+            FORCE_IPV4,
+            MERGE_OUTPUT_MKV,
+            USE_CUSTOM_AUDIO_PRESET,
+            MERGE_MULTI_AUDIO_STREAM,
+            PLAYLIST_SKIP_DOWNLOADED,
+        )
+
+    private val ExportableIntKeys =
+        listOf(
+            CONCURRENT,
+            DARK_THEME_VALUE,
+            AUDIO_CONVERSION_FORMAT,
+            AUDIO_FORMAT,
+            AUDIO_QUALITY,
+            VIDEO_FORMAT,
+            VIDEO_QUALITY,
+            PALETTE_STYLE,
+            CONVERT_SUBTITLE,
+            TEMPLATE_ID,
+            UPDATE_CHANNEL,
+            THEME_COLOR,
+            DOWNLOAD_TYPE_INITIALIZATION,
+            DOWNLOAD_TYPE,
+            YT_DLP_UPDATE_CHANNEL,
+            MAX_CONCURRENCY,
+            AUTO_RETRY_COUNT,
+        )
+
+    private val ExportableStringKeys =
+        listOf(
+            SORTING_FIELDS,
+            SUBTITLE_LANGUAGE,
+            MAX_FILE_SIZE,
+            SPONSORBLOCK_CATEGORIES,
+            USER_AGENT_STRING,
+            MAX_RATE,
+            PROXY_URL,
+            OUTPUT_TEMPLATE,
+            CUSTOM_OUTPUT_TEMPLATE,
+        )
+
+    private val ExportableLongKeys = listOf(YT_DLP_UPDATE_INTERVAL)
+
+    fun exportPreferences(): PreferencesBackup =
+        PreferencesBackup(
+            booleans =
+                ExportableBooleanKeys.filter(::containsKey).associateWith { it.getBoolean() },
+            ints = ExportableIntKeys.filter(::containsKey).associateWith { it.getInt() },
+            strings = ExportableStringKeys.filter(::containsKey).associateWith { it.getString() },
+            longs = ExportableLongKeys.filter(::containsKey).associateWith { it.getLong() },
+        )
+
+    fun importPreferences(backup: PreferencesBackup): Int {
+        var count = 0
+        backup.booleans.forEach { (key, value) ->
+            if (key in ExportableBooleanKeys) {
+                key.updateBoolean(value)
+                count++
+            }
+        }
+        backup.ints.forEach { (key, value) ->
+            if (key in ExportableIntKeys) {
+                key.updateInt(value)
+                count++
+            }
+        }
+        backup.strings.forEach { (key, value) ->
+            if (key in ExportableStringKeys) {
+                key.updateString(value)
+                count++
+            }
+        }
+        backup.longs.forEach { (key, value) ->
+            if (key in ExportableLongKeys) {
+                key.updateLong(value)
+                count++
+            }
+        }
+        mutableAppSettingsStateFlow.update {
+            AppSettings(
+                DarkThemePreference(
+                    darkThemeValue =
+                        kv.decodeInt(DARK_THEME_VALUE, DarkThemePreference.FOLLOW_SYSTEM),
+                    isHighContrastModeEnabled = kv.decodeBool(HIGH_CONTRAST, false),
+                ),
+                isDynamicColorEnabled =
+                    kv.decodeBool(DYNAMIC_COLOR, DynamicColors.isDynamicColorAvailable()),
+                seedColor = kv.decodeInt(THEME_COLOR, DEFAULT_SEED_COLOR),
+                paletteStyleIndex = kv.decodeInt(PALETTE_STYLE, 0),
+            )
+        }
+        return count
+    }
 
     private const val TAG = "PreferenceUtil"
 }

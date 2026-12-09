@@ -5,6 +5,7 @@ import com.junkfood.seal.App.Companion.applicationScope
 import com.junkfood.seal.App.Companion.context
 import com.junkfood.seal.database.AppDatabase
 import com.junkfood.seal.database.backup.Backup
+import com.junkfood.seal.database.backup.BackupUtil
 import com.junkfood.seal.database.backup.BackupUtil.BackupType
 import com.junkfood.seal.database.backup.BackupUtil.decodeToBackup
 import com.junkfood.seal.database.objects.CommandTemplate
@@ -19,10 +20,12 @@ object DatabaseUtil {
     private val db = Room.databaseBuilder(context, AppDatabase::class.java, DATABASE_NAME).build()
     private val dao = db.videoInfoDao()
 
+    suspend fun insertInfoSuspend(vararg infoList: DownloadedVideoInfo) {
+        infoList.forEach { dao.insertInfoDistinctByPath(it) }
+    }
+
     fun insertInfo(vararg infoList: DownloadedVideoInfo) {
-        applicationScope.launch(Dispatchers.IO) {
-            infoList.forEach { dao.insertInfoDistinctByPath(it) }
-        }
+        applicationScope.launch(Dispatchers.IO) { insertInfoSuspend(*infoList) }
     }
 
     init {
@@ -35,7 +38,7 @@ object DatabaseUtil {
 
     fun getDownloadHistoryFlow() = dao.getDownloadHistoryFlow()
 
-    private suspend fun getDownloadHistory() = dao.getDownloadHistory()
+    suspend fun getDownloadHistoryList() = dao.getDownloadHistory()
 
     fun getTemplateFlow() = dao.getTemplateFlow()
 
@@ -59,6 +62,8 @@ object DatabaseUtil {
 
     suspend fun getShortcutList() = dao.getShortcutList()
 
+    suspend fun getCookieProfileList() = dao.getCookieProfileList()
+
     suspend fun deleteInfoList(infoList: List<DownloadedVideoInfo>, deleteFile: Boolean = false) {
         dao.deleteInfoList(infoList)
         infoList.forEach { info -> if (deleteFile) FileUtil.deleteFile(info.videoPath) }
@@ -77,40 +82,71 @@ object DatabaseUtil {
 
     suspend fun importBackup(backup: Backup, types: Set<BackupType>): Int {
         var cnt = 0
+        val expandedTypes =
+            if (BackupType.FullBackup in types) {
+                types +
+                    setOf(
+                        BackupType.DownloadHistory,
+                        BackupType.CommandTemplate,
+                        BackupType.CommandShortcut,
+                        BackupType.CookieProfiles,
+                        BackupType.Preferences,
+                    )
+            } else {
+                types
+            }
         backup.run {
-            if (types.contains(BackupType.DownloadHistory)) {
-                val itemList = getDownloadHistory()
-
-                if (!downloadHistory.isNullOrEmpty()) {
-                    dao.insertAll(
-                        downloadHistory
-                            .filterNot { itemList.contains(it) }
-                            .map { it.copy(id = 0) }
-                            .also { cnt += it.size }
+            if (
+                expandedTypes.contains(BackupType.DownloadHistory) &&
+                    !downloadHistory.isNullOrEmpty()
+            ) {
+                val newItems =
+                    BackupUtil.filterNewDownloadHistory(
+                        existing = getDownloadHistoryList(),
+                        incoming = downloadHistory,
                     )
+                if (newItems.isNotEmpty()) {
+                    dao.insertAll(newItems)
+                    cnt += newItems.size
                 }
             }
-            if (types.contains(BackupType.CommandTemplate)) {
-                if (templates != null) {
-                    val templateList = getTemplateList()
-                    dao.importTemplates(
-                        templateList
-                            .filterNot { templateList.contains(it) }
-                            .map { it.copy(id = 0) }
-                            .also { cnt += it.size }
+            if (expandedTypes.contains(BackupType.CommandTemplate) && !templates.isNullOrEmpty()) {
+                val newTemplates =
+                    BackupUtil.filterNewTemplates(
+                        existing = getTemplateList(),
+                        incoming = templates,
                     )
+                if (newTemplates.isNotEmpty()) {
+                    dao.importTemplates(newTemplates)
+                    cnt += newTemplates.size
                 }
             }
-            if (types.contains(BackupType.CommandShortcut)) {
-                val shortcutList = getShortcutList()
-                if (shortcuts != null) {
-                    dao.insertAllShortcuts(
-                        shortcuts
-                            .filterNot { shortcutList.contains(it) }
-                            .map { it.copy(id = 0) }
-                            .also { cnt += it.size }
+            if (expandedTypes.contains(BackupType.CommandShortcut) && !shortcuts.isNullOrEmpty()) {
+                val newShortcuts =
+                    BackupUtil.filterNewShortcuts(
+                        existing = getShortcutList(),
+                        incoming = shortcuts,
                     )
+                if (newShortcuts.isNotEmpty()) {
+                    dao.insertAllShortcuts(newShortcuts)
+                    cnt += newShortcuts.size
                 }
+            }
+            if (
+                expandedTypes.contains(BackupType.CookieProfiles) && !cookieProfiles.isNullOrEmpty()
+            ) {
+                val newCookies =
+                    BackupUtil.filterNewCookieProfiles(
+                        existing = getCookieProfileList(),
+                        incoming = cookieProfiles,
+                    )
+                if (newCookies.isNotEmpty()) {
+                    dao.insertCookieProfiles(newCookies)
+                    cnt += newCookies.size
+                }
+            }
+            if (expandedTypes.contains(BackupType.Preferences) && preferences != null) {
+                cnt += PreferenceUtil.importPreferences(preferences)
             }
         }
         return cnt

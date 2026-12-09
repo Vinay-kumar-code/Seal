@@ -16,6 +16,12 @@ data class DownloadedVideoInfo(
     val thumbnailUrl: String,
     val videoPath: String,
     @ColumnInfo(defaultValue = "Unknown") val extractor: String = "Unknown",
+    @ColumnInfo(defaultValue = "") val videoId: String = "",
+    @ColumnInfo(defaultValue = "0") val duration: Int = 0,
+    @ColumnInfo(defaultValue = "0") val fileSize: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val timestamp: Long = 0L,
+    @ColumnInfo(defaultValue = "") val playlistTitle: String = "",
+    @ColumnInfo(defaultValue = "") val playlistUrl: String = "",
 ) {
     @Ignore
     constructor() :

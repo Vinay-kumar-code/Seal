@@ -41,8 +41,32 @@ interface VideoInfoDao {
         videoInfo: DownloadedVideoInfo,
         path: String = videoInfo.videoPath,
     ) {
-        if (getInfoByPath(path) == null) insert(videoInfo)
+        val existing = getInfoByPath(path)
+        if (existing == null) {
+            insert(videoInfo)
+        } else {
+            updateInfo(
+                existing.copy(
+                    videoTitle = videoInfo.videoTitle.ifBlank { existing.videoTitle },
+                    videoAuthor = videoInfo.videoAuthor.ifBlank { existing.videoAuthor },
+                    videoUrl = videoInfo.videoUrl.ifBlank { existing.videoUrl },
+                    thumbnailUrl = videoInfo.thumbnailUrl.ifBlank { existing.thumbnailUrl },
+                    extractor = videoInfo.extractor.ifBlank { existing.extractor },
+                    videoId = videoInfo.videoId.ifBlank { existing.videoId },
+                    duration =
+                        if (videoInfo.duration > 0) videoInfo.duration else existing.duration,
+                    fileSize =
+                        if (videoInfo.fileSize > 0L) videoInfo.fileSize else existing.fileSize,
+                    timestamp =
+                        if (videoInfo.timestamp > 0L) videoInfo.timestamp else existing.timestamp,
+                    playlistTitle = videoInfo.playlistTitle.ifBlank { existing.playlistTitle },
+                    playlistUrl = videoInfo.playlistUrl.ifBlank { existing.playlistUrl },
+                )
+            )
+        }
     }
+
+    @Update suspend fun updateInfo(info: DownloadedVideoInfo)
 
     @Delete suspend fun deleteInfo(vararg info: DownloadedVideoInfo)
 
@@ -53,6 +77,10 @@ interface VideoInfoDao {
     @Query("SELECT * FROM CommandTemplate") suspend fun getTemplateList(): List<CommandTemplate>
 
     @Query("select * from CookieProfile") fun getCookieProfileFlow(): Flow<List<CookieProfile>>
+
+    @Query("select * from CookieProfile") suspend fun getCookieProfileList(): List<CookieProfile>
+
+    @Insert @Transaction suspend fun insertCookieProfiles(profiles: List<CookieProfile>)
 
     @Insert suspend fun insertTemplate(template: CommandTemplate): Long
 
