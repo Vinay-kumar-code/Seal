@@ -1,5 +1,4 @@
 [versions]
-accompanist = "0.34.0"
 androidGradlePlugin = "8.7.2"
 androidxComposeBom = "2025.03.01"
 androidxCore = "1.15.0"
@@ -48,10 +47,6 @@ androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "androidxActivity" }
 
 androidx-lifecycle-runtimeCompose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "androidxLifecycle" }
-
-accompanist-permissions = { group = "com.google.accompanist", name = "accompanist-permissions", version.ref = "accompanist" }
-accompanist-webview = { group = "com.google.accompanist", name = "accompanist-webview", version.ref = "accompanist" }
-accompanist-pager-indicators = { group = "com.google.accompanist", name = "accompanist-pager-indicators", version.ref = "accompanist" }
 
 #androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "androidxComposeBom" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom-alpha", version.ref = "androidxComposeBom" }
@@ -123,12 +118,6 @@ ktfmt-gradle = { id = "com.ncorti.ktfmt.gradle", version.ref = "ktfmt" }
 
 
 [bundles]
-accompanist = [
-    "accompanist-permissions",
-    "accompanist-webview",
-    "accompanist-pager-indicators",
-]
-
 androidxCompose = ["androidx-compose-ui",
     "androidx-compose-ui-tooling-preview",
     "androidx-compose-material-iconsExtended",

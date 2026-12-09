@@ -51,7 +51,6 @@ private const val coil = "https://github.com/coil-kt/coil"
 private const val mmkv = "https://github.com/Tencent/MMKV"
 private const val kotlin = "https://kotlinlang.org/"
 private const val okhttp = "https://github.com/square/okhttp"
-private const val accompanist = "https://github.com/google/accompanist"
 private const val aria2 = "https://github.com/aria2/aria2"
 private const val material3 = "https://m3.material.io/"
 private const val unDraw = "https://undraw.co/"
@@ -78,7 +77,6 @@ fun CreditsPage(onNavigateBack: () -> Unit) {
             Credit("Android Jetpack", APACHE_V2, jetpack),
             Credit("Kotlin", APACHE_V2, kotlin),
             Credit("dvd", GPL_V3, dvd),
-            Credit("Accompanist", APACHE_V2, accompanist),
             Credit("Material Design 3", APACHE_V2, material3),
             Credit("Material Icons", APACHE_V2, materialIcon),
             Credit("Monet", APACHE_V2, monet),
