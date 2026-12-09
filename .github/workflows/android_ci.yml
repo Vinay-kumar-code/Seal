@@ -25,5 +25,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
+      - name: Check formatting and run unit tests
+        run: ./gradlew ktfmtCheck testGenericDebugUnitTest
       - name: Build with Gradle
         run: ./gradlew buildGenericRelease
