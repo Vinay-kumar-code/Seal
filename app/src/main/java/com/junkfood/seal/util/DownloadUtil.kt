@@ -92,8 +92,8 @@ object DownloadUtil {
                 addOption("--flat-playlist")
                 addOption("--dump-single-json")
                 addOption("-o", BASENAME)
-                addOption("-R", "1")
-                addOption("--socket-timeout", "5")
+                addOption("-R", "2")
+                addOption("--socket-timeout", "15")
                 downloadPreferences.run {
                     if (extractAudio) {
                         addOption("-x")
@@ -114,12 +114,30 @@ object DownloadUtil {
                 }
             }
             execute(request, playlistURL).out.run {
-                val playlistInfo = jsonFormat.decodeFromString<PlaylistResult>(this)
+                val payload = extractJsonPayload(this)
+                val playlistInfo = jsonFormat.decodeFromString<PlaylistResult>(payload)
                 if (playlistInfo.type != "playlist") {
-                    jsonFormat.decodeFromString<VideoInfo>(this)
+                    jsonFormat.decodeFromString<VideoInfo>(payload)
                 } else playlistInfo
             }
         }
+
+    private fun extractJsonPayload(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) return trimmed
+        val jsonLine =
+            trimmed
+                .lineSequence()
+                .map { it.trim() }
+                .lastOrNull { it.startsWith("{") && it.endsWith("}") }
+        if (jsonLine != null) return jsonLine
+        val firstBrace = trimmed.indexOf('{')
+        val lastBrace = trimmed.lastIndexOf('}')
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+            return trimmed.substring(firstBrace, lastBrace + 1)
+        }
+        return trimmed
+    }
 
     @CheckResult
     private fun getVideoInfo(
@@ -129,7 +147,7 @@ object DownloadUtil {
         request.runCatching {
             val response: YoutubeDLResponse =
                 YoutubeDL.getInstance().execute(request, taskKey, null)
-            jsonFormat.decodeFromString(response.out)
+            jsonFormat.decodeFromString(extractJsonPayload(response.out))
         }
 
     @CheckResult
@@ -175,8 +193,8 @@ object DownloadUtil {
                         addOption("--dump-single-json")
                         addOption("--no-playlist")
                     }
-                    addOption("-R", "1")
-                    addOption("--socket-timeout", "5")
+                    addOption("-R", "3")
+                    addOption("--socket-timeout", "15")
                 }
             return getVideoInfo(request, taskKey)
         }
@@ -235,6 +253,7 @@ object DownloadUtil {
         val forceIpv4: Boolean,
         val mergeAudioStream: Boolean,
         val mergeToMkv: Boolean,
+        val forceRedownload: Boolean = false,
     ) {
         companion object {
             val EMPTY =
@@ -290,6 +309,7 @@ object DownloadUtil {
                     mergeAudioStream = false,
                     mergeToMkv = false,
                     useCustomAudioPreset = false,
+                    forceRedownload = false,
                 )
 
             fun createFromPreferences(): DownloadPreferences {
@@ -349,6 +369,7 @@ object DownloadUtil {
                     mergeAudioStream = false,
                     mergeToMkv =
                         (downloadSubtitle && embedSubtitle) || MERGE_OUTPUT_MKV.getBoolean(),
+                    forceRedownload = false,
                 )
             }
         }
@@ -556,6 +577,7 @@ object DownloadUtil {
 
     private fun YoutubeDLRequest.addOptionsForAudioDownloads(
         id: String,
+        taskId: String,
         preferences: DownloadPreferences,
         playlistUrl: String,
     ): YoutubeDLRequest =
@@ -607,7 +629,7 @@ object DownloadUtil {
                     addOption("--convert-thumbnails", "jpg")
 
                     if (cropArtwork) {
-                        val configFile = context.getConfigFile(id)
+                        val configFile = context.getConfigFile("crop_$taskId")
                         FileUtil.writeContentToFile(CROP_ARTWORK_COMMAND, configFile)
                         addOption("--config", configFile.absolutePath)
                     }
@@ -650,7 +672,7 @@ object DownloadUtil {
                 id = id,
                 videoTitle = title,
                 videoAuthor = uploader ?: channel ?: uploaderId.orEmpty(),
-                videoUrl = webpageUrl ?: originalUrl.orEmpty(),
+                videoUrl = webpageUrl?.takeIf { it.isNotBlank() } ?: originalUrl.orEmpty(),
                 thumbnailUrl = thumbnail.toHttpsUrl(),
                 videoPath = videoPath,
                 extractor = extractorKey,
@@ -696,6 +718,7 @@ object DownloadUtil {
             return Result.failure(Throwable(context.getString(R.string.fetch_info_error_msg)))
 
         val printedPathsFile = context.getPrintedPathsFile(taskId)
+        val cropConfigFile = context.getConfigFile("crop_$taskId")
         runCatching { if (printedPathsFile.exists()) printedPathsFile.delete() }
         val downloadStartMs = System.currentTimeMillis()
         val resolvedPlaylistTitle =
@@ -706,8 +729,8 @@ object DownloadUtil {
             with(downloadPreferences) {
                 val url =
                     playlistUrl.ifEmpty {
-                        videoInfo.originalUrl
-                            ?: videoInfo.webpageUrl
+                        videoInfo.webpageUrl?.takeIf { it.isNotBlank() }
+                            ?: videoInfo.originalUrl?.takeIf { it.isNotBlank() }
                             ?: return Result.failure(
                                 Throwable(context.getString(R.string.fetch_info_error_msg))
                             )
@@ -720,6 +743,8 @@ object DownloadUtil {
                     .apply {
                         addOption("--no-mtime")
                         addOption("--no-simulate")
+                        addOption("--continue")
+                        addOption("--socket-timeout", "20")
                         addCommands(
                             listOf(
                                 "--print-to-file",
@@ -746,8 +771,8 @@ object DownloadUtil {
                             val archiveFile = context.getArchiveFile()
                             val archiveFileContent = archiveFile.readText()
                             if (
-                                archiveFileContent.lineSequence().any {
-                                    it.trim().endsWith(" ${videoInfo.id}")
+                                archiveFileContent.lineSequence().any { line ->
+                                    line.trim().split(Regex("\\s+")).lastOrNull() == videoInfo.id
                                 }
                             ) {
                                 return Result.failure(
@@ -786,8 +811,9 @@ object DownloadUtil {
                             else pathBuilder.append(audioDownloadDir)
                             addOptionsForAudioDownloads(
                                 id = videoInfo.id,
+                                taskId = taskId,
                                 preferences = downloadPreferences,
-                                playlistUrl = url,
+                                playlistUrl = resolvedPlaylistUrl,
                             )
                         } else {
                             if (privateDirectory) pathBuilder.append(App.privateDownloadDir)
@@ -817,9 +843,13 @@ object DownloadUtil {
                         }
 
                         if (sdcard) {
-                            addOption("-P", context.getSdcardTempDir(videoInfo.id).absolutePath)
+                            val sdTempDir = context.getSdcardTempDir(videoInfo.id)
+                            sdTempDir.mkdirs()
+                            addOption("-P", sdTempDir.absolutePath)
                         } else {
-                            addOption("-P", pathBuilder.toString())
+                            val targetDir = pathBuilder.toString()
+                            File(targetDir).mkdirs()
+                            addOption("-P", targetDir)
                         }
 
                         videoClips.forEach {
@@ -895,6 +925,7 @@ object DownloadUtil {
             }
         } finally {
             runCatching { if (printedPathsFile.exists()) printedPathsFile.delete() }
+            runCatching { if (cropConfigFile.exists()) cropConfigFile.delete() }
         }
     }
 
@@ -991,13 +1022,18 @@ object DownloadUtil {
         preferences: DownloadPreferences,
         progressCallback: ((Float, Long, String) -> Unit),
     ): Result<YoutubeDLResponse> {
-        val urlList = urlString.split(Regex("[\n ]")).filter { it.isNotBlank() }
+        val urlList = urlString.split(Regex("\\s+")).filter { it.isNotBlank() }
         val configFile = context.getConfigFile("_$taskId")
 
         val request =
             with(preferences) {
                 YoutubeDLRequest(urlList).apply {
-                    commandDirectory.takeIf { it.isNotEmpty() }?.let { addOption("-P", it) }
+                    commandDirectory
+                        .takeIf { it.isNotEmpty() }
+                        ?.let {
+                            File(it).mkdirs()
+                            addOption("-P", it)
+                        }
                     addOption("--newline")
                     if (aria2c) {
                         enableAria2c()

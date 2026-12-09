@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -39,7 +40,8 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     sealed interface SheetState {
         data object InputUrl : SheetState
 
-        data class Configure(val urlList: List<String>) : SheetState
+        data class Configure(val urlList: List<String>, val forceRedownload: Boolean = false) :
+            SheetState
 
         data class Loading(val taskKey: String, val job: Job) : SheetState
 
@@ -55,7 +57,10 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     sealed interface Action {
         data object HideSheet : Action
 
-        data class ShowSheet(val urlList: List<String>? = null) : Action
+        data class ShowSheet(
+            val urlList: List<String>? = null,
+            val forceRedownload: Boolean = false,
+        ) : Action
 
         data class ProceedWithURLs(val urlList: List<String>) : Action
 
@@ -136,6 +141,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         downloadPreferences = preferences,
                     )
                     .onSuccess { info ->
+                        if (!coroutineContext.isActive) return@onSuccess
                         withContext(Dispatchers.Main) {
                             when (info) {
                                 is PlaylistResult -> {
@@ -154,6 +160,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         }
                     }
                     .onFailure { th ->
+                        if (!coroutineContext.isActive) return@onFailure
                         withContext(Dispatchers.Main) {
                             mSheetStateFlow.update {
                                 SheetState.Error(action = action, throwable = th)
@@ -175,6 +182,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         taskKey = "FetchFormat_$url",
                     )
                     .onSuccess { info ->
+                        if (!coroutineContext.isActive) return@onSuccess
                         withContext(Dispatchers.Main) {
                             mSelectionStateFlow.update {
                                 SelectionState.FormatSelection(info = info)
@@ -183,6 +191,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         }
                     }
                     .onFailure { th ->
+                        if (!coroutineContext.isActive) return@onFailure
                         withContext(Dispatchers.Main) {
                             mSheetStateFlow.update { SheetState.Error(action, throwable = th) }
                         }
@@ -300,7 +309,9 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
     private fun showDialog(action: Action.ShowSheet) {
         val urlList = action.urlList
         if (!urlList.isNullOrEmpty()) {
-            mSheetStateFlow.update { SheetState.Configure(urlList) }
+            mSheetStateFlow.update {
+                SheetState.Configure(urlList, forceRedownload = action.forceRedownload)
+            }
         } else {
             mSheetStateFlow.update { SheetState.InputUrl }
         }
@@ -311,10 +322,8 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
         return when (val state = sheetState) {
             is SheetState.Loading -> {
                 val res = YoutubeDL.destroyProcessById(id = state.taskKey)
-                if (res) {
-                    state.job.cancel()
-                }
-                return res
+                state.job.cancel()
+                return res || true
             }
             else -> false
         }

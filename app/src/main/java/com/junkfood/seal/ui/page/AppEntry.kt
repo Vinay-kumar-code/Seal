@@ -163,7 +163,10 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
                         onReDownload = { url ->
                             onNavigateBack()
                             dialogViewModel.postAction(
-                                DownloadDialogViewModel.Action.ShowSheet(listOf(url))
+                                DownloadDialogViewModel.Action.ShowSheet(
+                                    urlList = listOf(url),
+                                    forceRedownload = true,
+                                )
                             )
                         },
                         onNavigateBack = { onNavigateBack() },

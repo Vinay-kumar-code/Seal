@@ -3,17 +3,24 @@ package com.junkfood.seal.util
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.documentfile.provider.DocumentFile
 import com.junkfood.seal.App
 import com.junkfood.seal.database.objects.DownloadedVideoInfo
 import com.junkfood.seal.download.Task
 import com.junkfood.seal.download.Task.DownloadState
 import com.junkfood.seal.download.Task.TypeInfo
 import com.junkfood.seal.util.FileUtil.getArchiveFile
+import com.junkfood.seal.util.FileUtil.sanitizeFileName
 import com.junkfood.seal.util.PreferenceUtil.getBoolean
+import com.junkfood.seal.util.PreferenceUtil.getString
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
+import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /** Tracks which entries in a playlist are already downloaded, queued, or failed/canceled. */
 object PlaylistDownloadTracker {
@@ -40,6 +47,7 @@ object PlaylistDownloadTracker {
         HistoryByTitle,
         LocalFileById,
         LocalFileByTitle,
+        LocalFileBySize,
         ArchiveFile,
     }
 
@@ -54,7 +62,11 @@ object PlaylistDownloadTracker {
         val fileName: String,
         val bracketedId: String?,
         val normalizedStem: String,
-    )
+        val sizeBytes: Long = 0L,
+    ) {
+        val stemWithoutIndex: String
+            get() = stripLeadingTrackIndex(normalizedStem)
+    }
 
     data class DownloadSnapshot(
         val history: List<DownloadedVideoInfo> = emptyList(),
@@ -112,6 +124,344 @@ object PlaylistDownloadTracker {
                     }
                 }
             }
+        }
+
+        private val localFileByStemNoIndex: Map<String, LocalMediaFile> by lazy {
+            buildMap {
+                localFiles.forEach { file ->
+                    val stripped = file.stemWithoutIndex
+                    if (isReliableTitleKey(stripped)) {
+                        putIfAbsent(stripped, file)
+                    }
+                }
+            }
+        }
+
+        private val localFileByExactSize: Map<Long, LocalMediaFile> by lazy {
+            buildMap {
+                localFiles.forEach { file ->
+                    if (file.sizeBytes >= MIN_RELIABLE_SIZE_MATCH_BYTES) {
+                        putIfAbsent(file.sizeBytes, file)
+                    }
+                }
+            }
+        }
+
+        internal fun findLocalFileByTitle(
+            rawTitle: String?,
+            stripExtension: Boolean = false,
+            extractAudio: Boolean? = null,
+        ): LocalMediaFile? {
+            val normalized = normalizeTitle(rawTitle, stripExtension = stripExtension)
+            if (!isReliableTitleKey(normalized)) return null
+
+            localFileByStem[normalized]
+                ?.takeIf { isMediaKindCompatible(it.path, extractAudio) }
+                ?.let {
+                    return it
+                }
+            localFileByStemNoIndex[normalized]
+                ?.takeIf { isMediaKindCompatible(it.path, extractAudio) }
+                ?.let {
+                    return it
+                }
+
+            val noIndex = stripLeadingTrackIndex(normalized)
+            if (noIndex != normalized && isReliableTitleKey(noIndex)) {
+                localFileByStem[noIndex]
+                    ?.takeIf { isMediaKindCompatible(it.path, extractAudio) }
+                    ?.let {
+                        return it
+                    }
+                localFileByStemNoIndex[noIndex]
+                    ?.takeIf { isMediaKindCompatible(it.path, extractAudio) }
+                    ?.let {
+                        return it
+                    }
+            }
+
+            // Fallback scan when multiple files share stem (e.g., .mp3 and .mp4) or long truncated
+            // titles
+            for (file in localFiles) {
+                if (!isMediaKindCompatible(file.path, extractAudio)) continue
+                if (file.normalizedStem == noIndex || file.stemWithoutIndex == noIndex) {
+                    return file
+                }
+                if (noIndex.length >= 16) {
+                    val candidates =
+                        if (file.stemWithoutIndex != file.normalizedStem) {
+                            listOf(file.normalizedStem, file.stemWithoutIndex)
+                        } else {
+                            listOf(file.normalizedStem)
+                        }
+                    for (candidate in candidates) {
+                        if (candidate.length < 12) continue
+                        val prefixMatch =
+                            noIndex.startsWith(candidate) || candidate.startsWith(noIndex)
+                        if (!prefixMatch) continue
+                        val minLen = min(noIndex.length, candidate.length)
+                        val maxLen = max(noIndex.length, candidate.length)
+                        val shorter = if (noIndex.length <= candidate.length) noIndex else candidate
+                        val longer = if (noIndex.length > candidate.length) noIndex else candidate
+                        if (
+                            longer.length > shorter.length &&
+                                shorter.last().isDigit() &&
+                                longer[shorter.length].isDigit()
+                        ) {
+                            continue
+                        }
+                        val ratioOk = minLen * 100 / maxLen >= 80
+                        val truncatedFilenameOk =
+                            candidate.length >= 40 && noIndex.startsWith(candidate)
+                        if (ratioOk || truncatedFilenameOk) {
+                            return file
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        internal fun findLocalFileByVideoSize(
+            videoInfo: VideoInfo,
+            normalizedTitle: String,
+            extractAudio: Boolean? = null,
+        ): LocalMediaFile? {
+            val exactCandidates = linkedSetOf<Long>()
+            videoInfo.fileSize
+                ?.toLong()
+                ?.takeIf { it >= MIN_RELIABLE_SIZE_MATCH_BYTES }
+                ?.let { exactCandidates.add(it) }
+            val exactRequestedSum =
+                videoInfo.requestedDownloads
+                    ?.takeIf { it.isNotEmpty() && it.all { dl -> (dl.fileSize ?: 0.0) > 0.0 } }
+                    ?.sumOf { (it.fileSize ?: 0.0).toLong() } ?: 0L
+            if (exactRequestedSum >= MIN_RELIABLE_SIZE_MATCH_BYTES) {
+                exactCandidates.add(exactRequestedSum)
+            }
+            val exactFormatSum =
+                videoInfo.requestedFormats
+                    ?.takeIf { it.isNotEmpty() && it.all { fmt -> (fmt.fileSize ?: 0.0) > 0.0 } }
+                    ?.sumOf { (it.fileSize ?: 0.0).toLong() } ?: 0L
+            if (exactFormatSum >= MIN_RELIABLE_SIZE_MATCH_BYTES) {
+                exactCandidates.add(exactFormatSum)
+            }
+
+            for (expectedSize in exactCandidates) {
+                localFiles
+                    .firstOrNull {
+                        it.sizeBytes == expectedSize && isMediaKindCompatible(it.path, extractAudio)
+                    }
+                    ?.let {
+                        return it
+                    }
+            }
+
+            // If approximate size closely matches AND meaningful title words overlap, count as
+            // match
+            val approxCandidates =
+                linkedSetOf<Long>().apply {
+                    videoInfo.fileSizeApprox
+                        ?.toLong()
+                        ?.takeIf { it >= MIN_APPROX_SIZE_MATCH_BYTES }
+                        ?.let { add(it) }
+                    val approxDlSum =
+                        videoInfo.requestedDownloads?.sumOf {
+                            (it.fileSize ?: it.fileSizeApprox ?: 0.0).toLong()
+                        } ?: 0L
+                    if (approxDlSum >= MIN_APPROX_SIZE_MATCH_BYTES) add(approxDlSum)
+                    val approxFmtSum =
+                        videoInfo.requestedFormats?.sumOf {
+                            (it.fileSize ?: it.fileSizeApprox ?: 0.0).toLong()
+                        } ?: 0L
+                    if (approxFmtSum >= MIN_APPROX_SIZE_MATCH_BYTES) add(approxFmtSum)
+                }
+
+            if (approxCandidates.isEmpty() || !isReliableTitleKey(normalizedTitle)) return null
+            val titleTokens = significantWords(normalizedTitle)
+            if (titleTokens.isEmpty()) return null
+
+            for (approxSize in approxCandidates) {
+                val tolerance = max(64_000L, approxSize / 50L) // ~2%
+                val match =
+                    localFiles.firstOrNull { file ->
+                        file.sizeBytes >= MIN_APPROX_SIZE_MATCH_BYTES &&
+                            isMediaKindCompatible(file.path, extractAudio) &&
+                            abs(file.sizeBytes - approxSize) <= tolerance &&
+                            significantWords(file.stemWithoutIndex).any { it in titleTokens }
+                    }
+                if (match != null) return match
+            }
+            return null
+        }
+
+        internal fun matchVideoInfo(
+            videoInfo: VideoInfo,
+            customTitle: String = "",
+            excludeTaskId: String? = null,
+            checkArchive: Boolean = true,
+            extractAudio: Boolean? = null,
+        ): PlaylistEntryMatch? {
+            val videoId = videoInfo.id.trim()
+            val webpageCanonical = canonicalizeUrl(videoInfo.webpageUrl ?: videoInfo.originalUrl)
+            val effectiveTitle = customTitle.ifBlank { videoInfo.title }
+            val normalizedTitle = normalizeTitle(effectiveTitle)
+
+            // 1. Completed task in queue (excluding the current task)
+            for ((task, state) in queue) {
+                if (excludeTaskId != null && task.id == excludeTaskId) continue
+                val ds = state.downloadState
+                if (ds !is DownloadState.Completed) continue
+                val path = ds.filePath
+                if (!path.isNullOrBlank() && !fileExists(path)) continue
+                if (!isMediaKindCompatible(path, extractAudio)) continue
+                val sameId = videoId.isNotBlank() && state.viewState.videoId == videoId
+                val sameUrl =
+                    !webpageCanonical.isNullOrBlank() &&
+                        canonicalizeUrl(state.viewState.url) == webpageCanonical
+                if (sameId || sameUrl) {
+                    return PlaylistEntryMatch(
+                        status = PlaylistEntryStatus.Downloaded,
+                        source = MatchSource.QueueCompleted,
+                        matchedPath = path,
+                    )
+                }
+            }
+
+            // 2. Existing history records on disk
+            if (videoId.isNotBlank()) {
+                existingHistory
+                    .firstOrNull {
+                        (it.videoId == videoId ||
+                            extractVideoIdFromUrl(it.videoUrl) == videoId ||
+                            extractBracketedId(it.videoPath) == videoId) &&
+                            isMediaKindCompatible(it.videoPath, extractAudio)
+                    }
+                    ?.let {
+                        return PlaylistEntryMatch(
+                            status = PlaylistEntryStatus.Downloaded,
+                            source = MatchSource.HistoryById,
+                            matchedPath = it.videoPath,
+                        )
+                    }
+            }
+            if (!webpageCanonical.isNullOrBlank()) {
+                existingHistory
+                    .firstOrNull {
+                        canonicalizeUrl(it.videoUrl) == webpageCanonical &&
+                            isMediaKindCompatible(it.videoPath, extractAudio)
+                    }
+                    ?.let {
+                        return PlaylistEntryMatch(
+                            status = PlaylistEntryStatus.Downloaded,
+                            source = MatchSource.HistoryByUrl,
+                            matchedPath = it.videoPath,
+                        )
+                    }
+            }
+            if (isReliableTitleKey(normalizedTitle)) {
+                existingHistory
+                    .firstOrNull {
+                        normalizeTitle(it.videoTitle) == normalizedTitle &&
+                            isMediaKindCompatible(it.videoPath, extractAudio)
+                    }
+                    ?.let {
+                        return PlaylistEntryMatch(
+                            status = PlaylistEntryStatus.Downloaded,
+                            source = MatchSource.HistoryByTitle,
+                            matchedPath = it.videoPath,
+                        )
+                    }
+            }
+
+            // 3. Scanned local files by ID, filename/title (fuzzy/truncated/normalized), and byte
+            // size
+            if (videoId.isNotBlank()) {
+                localFiles
+                    .firstOrNull {
+                        it.bracketedId == videoId && isMediaKindCompatible(it.path, extractAudio)
+                    }
+                    ?.let {
+                        return PlaylistEntryMatch(
+                            status = PlaylistEntryStatus.Downloaded,
+                            source = MatchSource.LocalFileById,
+                            matchedPath = it.path,
+                        )
+                    }
+            }
+            findLocalFileByTitle(effectiveTitle, extractAudio = extractAudio)?.let {
+                return PlaylistEntryMatch(
+                    status = PlaylistEntryStatus.Downloaded,
+                    source = MatchSource.LocalFileByTitle,
+                    matchedPath = it.path,
+                )
+            }
+            videoInfo.fulltitle
+                ?.takeIf { it.isNotBlank() && it != effectiveTitle }
+                ?.let { fullTitle ->
+                    findLocalFileByTitle(fullTitle, extractAudio = extractAudio)?.let {
+                        return PlaylistEntryMatch(
+                            status = PlaylistEntryStatus.Downloaded,
+                            source = MatchSource.LocalFileByTitle,
+                            matchedPath = it.path,
+                        )
+                    }
+                }
+            videoInfo.filename
+                ?.takeIf { it.isNotBlank() }
+                ?.let { rawFilename ->
+                    findLocalFileByTitle(
+                            rawFilename,
+                            stripExtension = true,
+                            extractAudio = extractAudio,
+                        )
+                        ?.let {
+                            return PlaylistEntryMatch(
+                                status = PlaylistEntryStatus.Downloaded,
+                                source = MatchSource.LocalFileByTitle,
+                                matchedPath = it.path,
+                            )
+                        }
+                }
+            findLocalFileByVideoSize(videoInfo, normalizedTitle, extractAudio = extractAudio)?.let {
+                return PlaylistEntryMatch(
+                    status = PlaylistEntryStatus.Downloaded,
+                    source = MatchSource.LocalFileBySize,
+                    matchedPath = it.path,
+                )
+            }
+
+            // 4. Renamed file matching any historical size for the same video ID/URL
+            history.forEach { info ->
+                val sameVideo =
+                    (videoId.isNotBlank() && info.videoId == videoId) ||
+                        (!webpageCanonical.isNullOrBlank() &&
+                            canonicalizeUrl(info.videoUrl) == webpageCanonical)
+                if (sameVideo && info.fileSize >= MIN_RELIABLE_SIZE_MATCH_BYTES) {
+                    localFiles
+                        .firstOrNull {
+                            it.sizeBytes == info.fileSize &&
+                                isMediaKindCompatible(it.path, extractAudio)
+                        }
+                        ?.let { local ->
+                            return PlaylistEntryMatch(
+                                status = PlaylistEntryStatus.Downloaded,
+                                source = MatchSource.LocalFileBySize,
+                                matchedPath = local.path,
+                            )
+                        }
+                }
+            }
+
+            // 5. Archive file
+            if (checkArchive && videoId.isNotBlank() && archiveIds.contains(videoId)) {
+                return PlaylistEntryMatch(
+                    status = PlaylistEntryStatus.Downloaded,
+                    source = MatchSource.ArchiveFile,
+                )
+            }
+
+            return null
         }
 
         internal fun matchEntry(
@@ -208,7 +558,8 @@ object PlaylistDownloadTracker {
                 }
             }
 
-            // 3. Check local media files on disk (handles Private Mode or external/imported files)
+            // 3. Check local media files on disk (handles Private Mode, renamed/moved, or external
+            // files)
             if (!entryId.isNullOrBlank()) {
                 localFileById[entryId]?.let {
                     return PlaylistEntryMatch(
@@ -218,13 +569,29 @@ object PlaylistDownloadTracker {
                     )
                 }
             }
-            if (isReliableTitleKey(normalizedEntryTitle)) {
-                localFileByStem[normalizedEntryTitle]?.let {
-                    return PlaylistEntryMatch(
-                        status = PlaylistEntryStatus.Downloaded,
-                        source = MatchSource.LocalFileByTitle,
-                        matchedPath = it.path,
-                    )
+            findLocalFileByTitle(entry.title)?.let {
+                return PlaylistEntryMatch(
+                    status = PlaylistEntryStatus.Downloaded,
+                    source = MatchSource.LocalFileByTitle,
+                    matchedPath = it.path,
+                )
+            }
+
+            // 3b. Check if a known history entry for this video still exists under a new name with
+            // exact file size
+            history.forEach { info ->
+                val sameEntry =
+                    (!entryId.isNullOrBlank() && info.videoId == entryId) ||
+                        (!canonicalEntryUrl.isNullOrBlank() &&
+                            canonicalizeUrl(info.videoUrl) == canonicalEntryUrl)
+                if (sameEntry && info.fileSize >= MIN_RELIABLE_SIZE_MATCH_BYTES) {
+                    localFileByExactSize[info.fileSize]?.let { local ->
+                        return PlaylistEntryMatch(
+                            status = PlaylistEntryStatus.Downloaded,
+                            source = MatchSource.LocalFileBySize,
+                            matchedPath = local.path,
+                        )
+                    }
                 }
             }
 
@@ -270,10 +637,15 @@ object PlaylistDownloadTracker {
         }
     }
 
-    private const val MEDIA_EXT_IGNORE_PATTERN = "(png|jpe?g|webp|srt|vtt|ass|lrc|part|ytdl|tmp)$"
+    private const val MIN_RELIABLE_SIZE_MATCH_BYTES = 100_000L
+    private const val MIN_APPROX_SIZE_MATCH_BYTES = 500_000L
+    private const val MEDIA_EXT_IGNORE_PATTERN =
+        "(png|jpe?g|webp|srt|vtt|ass|lrc|part|part-frag\\d+|ytdl|tmp|temp|aria2)$"
     private val mediaIgnoreRegex = Regex("\\.$MEDIA_EXT_IGNORE_PATTERN", RegexOption.IGNORE_CASE)
     private val trailingIdRegex = Regex("""\[([A-Za-z0-9_-]{5,32})\]$""")
     private val bracketedIdRegex = Regex("""\[([A-Za-z0-9_-]{5,32})\]""")
+    private val combiningMarksRegex = Regex("""\p{M}+""")
+    private val leadingTrackIndexRegex = Regex("""^0*\d{1,4}\s+(.{4,})$""")
     private val nonWordRegex = Regex("""[^\p{L}\p{N}]+""")
     private val bilibiliIdRegex = Regex("""/(BV[A-Za-z0-9]{10}|av\d+)""")
     private val youtubePathIdRegex = Regex("""/(?:shorts|live|embed|v)/([A-Za-z0-9_-]{6,})""")
@@ -423,8 +795,17 @@ object PlaylistDownloadTracker {
             working = working.substringBeforeLast('.', working)
         }
         working = working.replace(trailingIdRegex, "").trim()
+        working =
+            Normalizer.normalize(working, Normalizer.Form.NFKD).replace(combiningMarksRegex, "")
         return working.replace(nonWordRegex, " ").trim().lowercase(Locale.ROOT)
     }
+
+    internal fun stripLeadingTrackIndex(normalizedTitle: String): String =
+        leadingTrackIndexRegex.matchEntire(normalizedTitle)?.groupValues?.getOrNull(1)
+            ?: normalizedTitle
+
+    private fun significantWords(normalizedTitle: String): Set<String> =
+        normalizedTitle.split(' ').filter { it.length >= 4 }.toSet()
 
     fun extractBracketedId(pathOrName: String?): String? {
         if (pathOrName.isNullOrBlank()) return null
@@ -450,22 +831,41 @@ object PlaylistDownloadTracker {
         history: List<DownloadedVideoInfo>,
         queue: Map<Task, Task.State>,
         playlistTitle: String? = null,
+        extraDirs: List<String> = emptyList(),
     ): DownloadSnapshot {
+        val sanitizedPlaylistDir =
+            playlistTitle?.takeIf { it.isNotBlank() }?.let { sanitizeFileName(it) }.orEmpty()
+        val commandDir = runCatching { COMMAND_DIRECTORY.getString() }.getOrDefault("")
+
         val searchDirs =
-            listOfNotNull(
-                    App.videoDownloadDir,
-                    App.audioDownloadDir,
-                    App.privateDownloadDir,
+            buildList {
+                    add(App.videoDownloadDir)
+                    add(App.audioDownloadDir)
+                    add(App.privateDownloadDir)
+                    if (commandDir.isNotBlank()) add(commandDir)
+                    if (sanitizedPlaylistDir.isNotBlank()) {
+                        add(File(App.videoDownloadDir, sanitizedPlaylistDir).absolutePath)
+                        add(File(App.audioDownloadDir, sanitizedPlaylistDir).absolutePath)
+                    }
                     playlistTitle
                         ?.takeIf { it.isNotBlank() }
-                        ?.let { File(App.videoDownloadDir, it).absolutePath },
-                    playlistTitle
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { File(App.audioDownloadDir, it).absolutePath },
-                )
+                        ?.let { rawTitle ->
+                            add(File(App.videoDownloadDir, rawTitle).absolutePath)
+                            add(File(App.audioDownloadDir, rawTitle).absolutePath)
+                        }
+                    extraDirs.filter { it.isNotBlank() }.forEach { add(it) }
+                }
                 .distinct()
 
-        val localFiles = scanLocalDirectories(searchDirs)
+        val localFiles = buildList {
+            addAll(scanLocalDirectories(searchDirs))
+            val sdcardEnabled = runCatching { SDCARD_DOWNLOAD.getBoolean() }.getOrDefault(false)
+            val sdcardUri = runCatching { SDCARD_URI.getString() }.getOrDefault("")
+            if (sdcardEnabled && sdcardUri.isNotBlank()) {
+                addAll(scanSafDirectory(context, sdcardUri))
+            }
+        }
+
         val archiveIds =
             if (DOWNLOAD_ARCHIVE.getBoolean()) {
                 runCatching { parseArchiveIds(context.getArchiveFile().readText()) }
@@ -483,7 +883,58 @@ object PlaylistDownloadTracker {
         )
     }
 
-    private fun scanLocalDirectories(dirs: List<String>): List<LocalMediaFile> {
+    private val audioExtensions =
+        setOf("mp3", "m4a", "aac", "opus", "ogg", "flac", "wav", "wma", "alac")
+
+    internal fun isMediaKindCompatible(path: String?, extractAudio: Boolean?): Boolean {
+        if (extractAudio == null || path.isNullOrBlank()) return true
+        val fileName =
+            if (path.startsWith("content://")) {
+                path.substringAfterLast("%2F").substringAfterLast('/')
+            } else {
+                path.substringAfterLast('/').substringAfterLast('\\')
+            }
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext.isBlank()) return true
+        val isAudioFile = ext in audioExtensions
+        val audioDir = runCatching { App.audioDownloadDir }.getOrNull()
+        val videoDir = runCatching { App.videoDownloadDir }.getOrNull()
+        return if (extractAudio) {
+            isAudioFile || (audioDir != null && path.startsWith(audioDir))
+        } else {
+            !isAudioFile || (videoDir != null && path.startsWith(videoDir))
+        }
+    }
+
+    fun findExistingFileForVideoInfo(
+        context: Context,
+        videoInfo: VideoInfo,
+        history: List<DownloadedVideoInfo>,
+        queue: Map<Task, Task.State> = emptyMap(),
+        customTitle: String = "",
+        extraDirs: List<String> = emptyList(),
+        excludeTaskId: String? = null,
+        extractAudio: Boolean? = null,
+    ): PlaylistEntryMatch? {
+        val playlistTitle = videoInfo.playlist?.takeUnless { it == "NA" }.orEmpty()
+        val snapshot =
+            buildDownloadSnapshot(
+                context = context,
+                history = history,
+                queue = queue,
+                playlistTitle = playlistTitle,
+                extraDirs = extraDirs,
+            )
+        return snapshot.matchVideoInfo(
+            videoInfo = videoInfo,
+            customTitle = customTitle,
+            excludeTaskId = excludeTaskId,
+            checkArchive = DOWNLOAD_ARCHIVE.getBoolean(),
+            extractAudio = extractAudio,
+        )
+    }
+
+    internal fun scanLocalDirectories(dirs: List<String>): List<LocalMediaFile> {
         val seenPaths = HashSet<String>()
         val results = mutableListOf<LocalMediaFile>()
         dirs.forEach { dirPath ->
@@ -491,11 +942,18 @@ object PlaylistDownloadTracker {
             if (!dir.exists() || !dir.isDirectory) return@forEach
             runCatching {
                 dir.walkTopDown()
+                    .onEnter { subDir ->
+                        subDir == dir ||
+                            (!subDir.isHidden &&
+                                subDir.name != "tmp" &&
+                                !subDir.name.startsWith("."))
+                    }
                     .maxDepth(4)
                     .filter { file ->
                         file.isFile &&
                             !file.isHidden &&
-                            !file.absolutePath.contains("${File.separator}tmp${File.separator}") &&
+                            !file.name.startsWith(".") &&
+                            file.length() > 0L &&
                             !mediaIgnoreRegex.containsMatchIn(file.name)
                     }
                     .forEach { file ->
@@ -507,11 +965,44 @@ object PlaylistDownloadTracker {
                                     bracketedId = extractBracketedId(file.name),
                                     normalizedStem =
                                         normalizeTitle(file.name, stripExtension = true),
+                                    sizeBytes = file.length(),
                                 )
                             )
                         }
                     }
             }
+        }
+        return results
+    }
+
+    private fun scanSafDirectory(context: Context, treeUriString: String): List<LocalMediaFile> {
+        val results = mutableListOf<LocalMediaFile>()
+        runCatching {
+            val root = DocumentFile.fromTreeUri(context, Uri.parse(treeUriString)) ?: return results
+            fun walk(dir: DocumentFile, depth: Int) {
+                if (depth > 3) return
+                dir.listFiles().forEach { child ->
+                    val name = child.name ?: return@forEach
+                    if (name.startsWith(".")) return@forEach
+                    if (child.isDirectory) {
+                        walk(child, depth + 1)
+                    } else if (child.isFile) {
+                        val size = child.length()
+                        if (size > 0L && !mediaIgnoreRegex.containsMatchIn(name)) {
+                            results.add(
+                                LocalMediaFile(
+                                    path = child.uri.toString(),
+                                    fileName = name,
+                                    bracketedId = extractBracketedId(name),
+                                    normalizedStem = normalizeTitle(name, stripExtension = true),
+                                    sizeBytes = size,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            walk(root, 0)
         }
         return results
     }

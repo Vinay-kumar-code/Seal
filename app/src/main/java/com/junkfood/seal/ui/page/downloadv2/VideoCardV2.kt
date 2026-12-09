@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Pause
@@ -118,6 +119,7 @@ fun VideoListItem(
     modifier: Modifier = Modifier,
     viewState: Task.ViewState,
     stateIndicator: @Composable (() -> Unit)? = null,
+    actionButton: @Composable (() -> Unit)? = null,
     onButtonClick: () -> Unit,
 ) {
     with(viewState) {
@@ -130,6 +132,7 @@ fun VideoListItem(
             duration = duration,
             fileSizeApprox = fileSizeApprox,
             stateIndicator = stateIndicator,
+            actionButton = actionButton,
             onButtonClick = onButtonClick,
         )
     }
@@ -145,6 +148,7 @@ fun VideoListItem(
     duration: Int = 0,
     fileSizeApprox: Double = .0,
     stateIndicator: @Composable (() -> Unit)? = null,
+    actionButton: @Composable (() -> Unit)? = null,
     onButtonClick: () -> Unit,
 ) {
     Row(modifier = modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.Top) {
@@ -157,7 +161,11 @@ fun VideoListItem(
             )
         }
         Box {
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+            Column(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .padding(start = 12.dp, end = if (actionButton != null) 72.dp else 36.dp)
+            ) {
                 TitleText(
                     modifier = Modifier,
                     title = title,
@@ -168,15 +176,18 @@ fun VideoListItem(
                 Spacer(modifier = Modifier.height(4.dp))
                 stateIndicator?.invoke()
             }
-            IconButton(
-                onButtonClick,
+            Row(
                 modifier = Modifier.align(Alignment.BottomEnd).offset(x = 8.dp, y = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.MoreVert,
-                    contentDescription = stringResource(R.string.show_more_actions),
-                    modifier = Modifier.size(20.dp),
-                )
+                actionButton?.invoke()
+                IconButton(onClick = onButtonClick) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = stringResource(R.string.show_more_actions),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -434,7 +445,15 @@ fun ListItemStateText(
     ) { downloadState ->
         val text =
             when (downloadState) {
-                is Canceled -> stringResource(R.string.status_canceled)
+                is Canceled ->
+                    if (
+                        downloadState.reason == Task.CancelReason.Paused ||
+                            downloadState.reason == Task.CancelReason.Network
+                    ) {
+                        stringResource(R.string.status_paused)
+                    } else {
+                        stringResource(R.string.status_canceled)
+                    }
                 is Completed -> stringResource(R.string.status_downloaded)
                 is Error -> stringResource(R.string.status_error)
                 is FetchingInfo -> stringResource(R.string.status_fetching_video_info)
@@ -452,10 +471,16 @@ fun ListItemStateText(
         Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
             when (downloadState) {
                 is Canceled -> {
+                    val isPaused =
+                        downloadState.reason == Task.CancelReason.Paused ||
+                            downloadState.reason == Task.CancelReason.Network
                     Icon(
-                        imageVector = Icons.Outlined.Cancel,
+                        imageVector =
+                            if (isPaused) Icons.Outlined.PauseCircle else Icons.Outlined.Cancel,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint =
+                            if (isPaused) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = sizeModifier,
                     )
                 }
@@ -514,7 +539,15 @@ private fun CardItemStateText(modifier: Modifier = Modifier, downloadState: Task
 
     val text =
         when (downloadState) {
-            is Canceled -> R.string.status_canceled
+            is Canceled ->
+                if (
+                    downloadState.reason == Task.CancelReason.Paused ||
+                        downloadState.reason == Task.CancelReason.Network
+                ) {
+                    R.string.status_paused
+                } else {
+                    R.string.status_canceled
+                }
             is Completed -> R.string.status_downloaded
             is Error -> R.string.status_error
             is FetchingInfo -> R.string.status_fetching_video_info
@@ -552,7 +585,14 @@ fun ActionButton(
             RestartButton(modifier = modifier) { onActionPost(UiAction.Resume) }
         }
         is Canceled -> {
-            ResumeButton(modifier = modifier, downloadState.progress) {
+            val isPaused =
+                downloadState.reason == Task.CancelReason.Paused ||
+                    downloadState.reason == Task.CancelReason.Network
+            ResumeButton(
+                modifier = modifier,
+                progress = downloadState.progress,
+                isPaused = isPaused,
+            ) {
                 onActionPost(UiAction.Resume)
             }
         }
@@ -564,22 +604,79 @@ fun ActionButton(
         is FetchingInfo,
         ReadyWithInfo,
         Idle -> {
-            ProgressButton(modifier = modifier, progress = -1f) { onActionPost(UiAction.Cancel) }
+            ProgressButton(modifier = modifier, progress = -1f) { onActionPost(UiAction.Pause) }
         }
         is Running -> {
             ProgressButton(modifier = modifier, progress = downloadState.progress) {
-                onActionPost(UiAction.Cancel)
+                onActionPost(UiAction.Pause)
             }
         }
     }
 
 @Composable
+fun ListItemActionButton(
+    modifier: Modifier = Modifier,
+    downloadState: Task.DownloadState,
+    onActionPost: (UiAction) -> Unit,
+) {
+    when (downloadState) {
+        is Error -> {
+            IconButton(modifier = modifier, onClick = { onActionPost(UiAction.Resume) }) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = stringResource(R.string.retry),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        is Canceled -> {
+            val isPaused =
+                downloadState.reason == Task.CancelReason.Paused ||
+                    downloadState.reason == Task.CancelReason.Network
+            IconButton(modifier = modifier, onClick = { onActionPost(UiAction.Resume) }) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                    contentDescription = stringResource(R.string.resume),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        is Completed -> {
+            IconButton(
+                modifier = modifier,
+                onClick = { onActionPost(UiAction.OpenFile(downloadState.filePath)) },
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.open_file),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        is FetchingInfo,
+        ReadyWithInfo,
+        Idle,
+        is Running -> {
+            IconButton(modifier = modifier, onClick = { onActionPost(UiAction.Pause) }) {
+                Icon(
+                    imageVector = Icons.Rounded.Pause,
+                    contentDescription = stringResource(R.string.pause),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ResumeButton(
     modifier: Modifier = Modifier,
     progress: Float? = null,
+    isPaused: Boolean = false,
     onClick: () -> Unit,
 ) {
     val background = ActionButtonContainerColor
+    val label = stringResource(R.string.resume)
 
     Box(
         modifier =
@@ -587,7 +684,7 @@ private fun ResumeButton(
                 .size(IconButtonSize)
                 .clip(CircleShape)
                 .drawBehind { drawCircle(background) }
-                .clickable(onClickLabel = stringResource(R.string.cancel), onClick = onClick)
+                .clickable(onClickLabel = label, onClick = onClick)
     ) {
         if (progress != null) {
             CircularProgressIndicator(
@@ -599,8 +696,8 @@ private fun ResumeButton(
             )
         }
         Icon(
-            imageVector = Icons.Rounded.Download,
-            contentDescription = stringResource(R.string.restart),
+            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+            contentDescription = label,
             modifier = Modifier.size(IconSize).align(Alignment.Center),
             tint = ActionButtonContentColor,
         )
@@ -610,6 +707,7 @@ private fun ResumeButton(
 @Composable
 fun RestartButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val background = ActionButtonContainerColor
+    val label = stringResource(R.string.retry)
 
     Box(
         modifier =
@@ -617,11 +715,11 @@ fun RestartButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
                 .size(IconButtonSize)
                 .clip(CircleShape)
                 .drawBehind { drawCircle(background) }
-                .clickable(onClickLabel = stringResource(R.string.cancel), onClick = onClick)
+                .clickable(onClickLabel = label, onClick = onClick)
     ) {
         Icon(
             imageVector = Icons.Rounded.RestartAlt,
-            contentDescription = stringResource(R.string.restart),
+            contentDescription = label,
             modifier = Modifier.size(IconSize).align(Alignment.Center),
             tint = ActionButtonContentColor,
         )
@@ -663,7 +761,7 @@ private fun ProgressButton(modifier: Modifier = Modifier, progress: Float, onCli
                 .size(IconButtonSize)
                 .clip(CircleShape)
                 .drawBehind { drawCircle(background) }
-                .clickable(onClickLabel = stringResource(R.string.cancel), onClick = onClick)
+                .clickable(onClickLabel = stringResource(R.string.pause), onClick = onClick)
     ) {
         if (progress < 0) {
             CircularProgressIndicator(

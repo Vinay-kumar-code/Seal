@@ -54,6 +54,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -360,6 +361,7 @@ private fun DownloadDialogContent(
                         url = state.urlList.first(),
                         config = config,
                         preferences = preferences,
+                        initialForceRedownload = state.forceRedownload,
                         onPresetEdit = onPresetEdit,
                         onConfigSave = {
                             Config.updatePreferences(newValue = it, oldValue = config)
@@ -514,6 +516,7 @@ private fun ConfigurePage(
     url: String = "",
     config: Config,
     preferences: DownloadUtil.DownloadPreferences,
+    initialForceRedownload: Boolean = false,
     settingChips: @Composable (DownloadType?) -> Unit,
     onPresetEdit: (DownloadType?) -> Unit = {},
     onConfigSave: (Config) -> Unit,
@@ -523,6 +526,8 @@ private fun ConfigurePage(
     val scope = rememberCoroutineScope()
     var selectedType by remember(config) { mutableStateOf(config.downloadType) }
     var useFormatSelection by remember(config) { mutableStateOf(config.useFormatSelection) }
+    var forceRedownload by
+        remember(url, initialForceRedownload) { mutableStateOf(initialForceRedownload) }
     val canProceed = selectedType in config.typeEntries
     val history by DatabaseUtil.getDownloadHistoryFlow().collectAsStateWithLifecycle(emptyList())
     val existingDownload =
@@ -573,6 +578,7 @@ private fun ConfigurePage(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
+                            modifier = Modifier.weight(1f),
                             text =
                                 stringResource(
                                     R.string.already_downloaded_hint,
@@ -581,6 +587,11 @@ private fun ConfigurePage(
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        FilterChip(
+                            selected = forceRedownload,
+                            onClick = { forceRedownload = !forceRedownload },
+                            label = { Text(stringResource(R.string.download_again_anyway)) },
                         )
                     }
                 }
@@ -678,7 +689,11 @@ private fun ConfigurePage(
                 onActionPost(
                     Action.DownloadWithPreset(
                         urlList = listOf(url),
-                        preferences = preferences.copy(extractAudio = selectedType == Audio),
+                        preferences =
+                            preferences.copy(
+                                extractAudio = selectedType == Audio,
+                                forceRedownload = forceRedownload,
+                            ),
                     )
                 )
             },

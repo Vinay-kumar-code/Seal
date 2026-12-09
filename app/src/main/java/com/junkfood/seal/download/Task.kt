@@ -56,6 +56,7 @@ data class Task(
         User,
         Network,
         Update,
+        Paused,
     }
 
     @Serializable
@@ -163,7 +164,7 @@ data class Task(
                 val audioOnlyFormats = formats.filter { it.isAudioOnly() }
 
                 return ViewState(
-                    url = info.originalUrl ?: info.webpageUrl ?: "",
+                    url = info.webpageUrl?.takeIf { it.isNotBlank() } ?: info.originalUrl.orEmpty(),
                     title = info.title,
                     uploader = info.uploader ?: info.channel ?: info.uploaderId.orEmpty(),
                     extractorKey = info.extractorKey,

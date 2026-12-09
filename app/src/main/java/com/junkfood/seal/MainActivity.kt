@@ -34,6 +34,11 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
 
         context = this.baseContext
+        if (savedInstanceState == null) {
+            intent?.getSharedURL()?.let { url ->
+                dialogViewModel.postAction(DownloadDialogViewModel.Action.ShowSheet(listOf(url)))
+            }
+        }
         setContent {
             KoinContext {
                 val windowSizeClass = calculateWindowSizeClass(this)

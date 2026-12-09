@@ -155,6 +155,7 @@
     <string name="status_enqueued">Enqueued</string>
     <string name="status_completed">Finished</string>
     <string name="status_downloading">Downloading</string>
+    <string name="status_paused">Paused</string>
     <string name="status_canceled">Canceled</string>
     <string name="status_fetching_video_info">Fetching info</string>
     <string name="open_file">Open file</string>
@@ -479,6 +480,13 @@
     <string name="archive_entry_count">%1$d entries</string>
     <string name="deduplicate_entries">Deduplicate</string>
     <string name="filter_archive_entries">Filter archive IDs</string>
+    <string name="pause">Pause</string>
+    <string name="pause_all">Pause all</string>
+    <string name="resume_all_paused">Resume paused</string>
+    <string name="paused_count">Paused %1$d tasks</string>
+    <string name="retry">Retry</string>
+    <string name="playlist_paused_count">%1$d paused</string>
+    <string name="download_again_anyway">Redownload</string>
     <plurals name="item_count">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>

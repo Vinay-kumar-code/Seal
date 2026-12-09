@@ -169,7 +169,11 @@ fun PlaylistSelectionPage(
                 },
                 onDismissRequest = onDismissConfigurationSheet,
                 onDownload = {
-                    val downloadPrefs = preferences.copy(extractAudio = it == Audio)
+                    val downloadPrefs =
+                        preferences.copy(
+                            extractAudio = it == Audio,
+                            forceRedownload = !PLAYLIST_SKIP_DOWNLOADED.getBoolean(),
+                        )
                     taskList
                         .map { item ->
                             item.copy(task = item.task.copy(preferences = downloadPrefs))
@@ -382,8 +386,7 @@ fun PlaylistSelectionPageImpl(
                             view.slightHapticFeedback()
                             onConfirmSelection(
                                 TaskFactory.createWithPlaylistResult(
-                                    playlistUrl =
-                                        result.originalUrl ?: result.webpageUrl.toString(),
+                                    playlistUrl = result.originalUrl ?: result.webpageUrl ?: "",
                                     indexList = selectedItems.sorted(),
                                     playlistResult = result,
                                     preferences = DownloadUtil.DownloadPreferences.EMPTY,

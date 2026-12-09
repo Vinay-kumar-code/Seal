@@ -7,6 +7,8 @@ import com.junkfood.seal.util.PlaylistEntry
 import com.junkfood.seal.util.PlaylistResult
 import com.junkfood.seal.util.SubtitleFormat
 import com.junkfood.seal.util.VideoInfo
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -108,5 +110,47 @@ class TaskAndFactoryTest {
         assertTrue(light.automaticCaptions.isEmpty())
         assertNull(light.tags)
         assertNull(light.chapters)
+    }
+
+    @Test
+    fun `viewState prefers individual webpageUrl over playlist originalUrl`() {
+        val info =
+            VideoInfo(
+                id = "vid1",
+                title = "Playlist Video 1",
+                originalUrl = "https://www.youtube.com/playlist?list=PL123",
+                webpageUrl = "https://www.youtube.com/watch?v=vid1",
+                extractorKey = "Youtube",
+            )
+        val viewState = Task.ViewState.fromVideoInfo(info)
+        assertEquals("https://www.youtube.com/watch?v=vid1", viewState.url)
+    }
+
+    @Test
+    fun `paused cancel reason and forceRedownload roundtrip via json`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val state =
+            Task.State(
+                downloadState =
+                    Task.DownloadState.Canceled(
+                        action = Task.RestartableAction.Download,
+                        progress = 0.42f,
+                        reason = Task.CancelReason.Paused,
+                    ),
+                videoInfo = null,
+                viewState = Task.ViewState(title = "Paused Item"),
+            )
+        val encoded = json.encodeToString(state)
+        val decoded = json.decodeFromString<Task.State>(encoded)
+        val ds = decoded.downloadState as Task.DownloadState.Canceled
+        assertEquals(Task.CancelReason.Paused, ds.reason)
+        assertEquals(0.42f, ds.progress)
+
+        val prefWithFlag = prefs.copy(forceRedownload = true)
+        val decodedPrefs =
+            json.decodeFromString<DownloadUtil.DownloadPreferences>(
+                json.encodeToString(prefWithFlag)
+            )
+        assertTrue(decodedPrefs.forceRedownload)
     }
 }

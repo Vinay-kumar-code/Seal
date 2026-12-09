@@ -334,4 +334,148 @@ class PlaylistDownloadTrackerTest {
             PlaylistDownloadTracker.selectUndownloadedIndices(playlist, matches),
         )
     }
+
+    @Test
+    fun `normalizeTitle strips diacritics and optional leading track numbers`() {
+        assertEquals(
+            "cafe deja vu",
+            PlaylistDownloadTracker.normalizeTitle("Café — Déjà Vu!.mp4", stripExtension = true),
+        )
+        assertEquals(
+            "awesome track",
+            PlaylistDownloadTracker.stripLeadingTrackIndex("01 awesome track"),
+        )
+        assertEquals("2024 abc", PlaylistDownloadTracker.stripLeadingTrackIndex("2024 abc"))
+    }
+
+    @Test
+    fun `matchVideoInfo matches renamed files by size, truncated title, and respects media kind`() {
+        val localFiles =
+            listOf(
+                LocalMediaFile(
+                    path =
+                        "/downloads/Video/04 - Very Long Documented Tutorial On Compose Animation APIs.mp4",
+                    fileName = "04 - Very Long Documented Tutorial On Compose Animation APIs.mp4",
+                    bracketedId = null,
+                    normalizedStem =
+                        PlaylistDownloadTracker.normalizeTitle(
+                            "04 - Very Long Documented Tutorial On Compose Animation APIs.mp4",
+                            stripExtension = true,
+                        ),
+                    sizeBytes = 25_000_000L,
+                ),
+                LocalMediaFile(
+                    path = "/downloads/Video/completely_renamed_copy.mp4",
+                    fileName = "completely_renamed_copy.mp4",
+                    bracketedId = null,
+                    normalizedStem = "completely renamed copy",
+                    sizeBytes = 12_345_678L,
+                ),
+                LocalMediaFile(
+                    path = "/downloads/Audio/Podcast Episode.mp3",
+                    fileName = "Podcast Episode.mp3",
+                    bracketedId = null,
+                    normalizedStem = "podcast episode",
+                    sizeBytes = 4_000_000L,
+                ),
+            )
+        val snapshot = DownloadSnapshot(localFiles = localFiles)
+
+        // Match via leading track prefix stripped + truncated longer title
+        val truncatedMatch =
+            snapshot.matchVideoInfo(
+                videoInfo =
+                    VideoInfo(
+                        id = "newId1",
+                        title =
+                            "Very Long Documented Tutorial On Compose Animation APIs (Full Guide)",
+                    ),
+                extractAudio = false,
+            )
+        assertEquals(PlaylistEntryStatus.Downloaded, truncatedMatch?.status)
+        assertEquals(MatchSource.LocalFileByTitle, truncatedMatch?.source)
+
+        // Match via exact byte size even after user renamed the file on disk
+        val sizeMatch =
+            snapshot.matchVideoInfo(
+                videoInfo =
+                    VideoInfo(
+                        id = "newId2",
+                        title = "Unrelated Original Online Title",
+                        fileSize = 12_345_678.0,
+                    ),
+                extractAudio = false,
+            )
+        assertEquals(PlaylistEntryStatus.Downloaded, sizeMatch?.status)
+        assertEquals(MatchSource.LocalFileBySize, sizeMatch?.source)
+        assertEquals("/downloads/Video/completely_renamed_copy.mp4", sizeMatch?.matchedPath)
+
+        // Existing .mp3 does not block video mode download
+        val crossMode =
+            snapshot.matchVideoInfo(
+                videoInfo =
+                    VideoInfo(id = "newId3", title = "Podcast Episode", fileSize = 55_000_000.0),
+                extractAudio = false,
+            )
+        assertNull(crossMode)
+
+        // Existing .mp3 DOES skip audio mode download
+        val audioMatch =
+            snapshot.matchVideoInfo(
+                videoInfo =
+                    VideoInfo(id = "newId3", title = "Podcast Episode", fileSize = 4_000_000.0),
+                extractAudio = true,
+            )
+        assertEquals(PlaylistEntryStatus.Downloaded, audioMatch?.status)
+    }
+
+    @Test
+    fun `truncated title matching does not collide Episode 1 with Episode 10`() {
+        val localFiles =
+            listOf(
+                LocalMediaFile(
+                    path = "/downloads/Video/My Long Tutorial Series Episode 10.mp4",
+                    fileName = "My Long Tutorial Series Episode 10.mp4",
+                    bracketedId = null,
+                    normalizedStem = "my long tutorial series episode 10",
+                    sizeBytes = 10_000_000L,
+                )
+            )
+        val snapshot = DownloadSnapshot(localFiles = localFiles)
+        assertNull(
+            snapshot.findLocalFileByTitle("My Long Tutorial Series Episode 1", extractAudio = false)
+        )
+        assertNotNull(
+            snapshot.findLocalFileByTitle(
+                "My Long Tutorial Series Episode 10",
+                extractAudio = false,
+            )
+        )
+    }
+
+    @Test
+    fun `scanLocalDirectories ignores zero-byte, hidden, tmp, and partial files`() {
+        val tempRoot = kotlin.io.path.createTempDirectory("seal_scan_test").toFile()
+        try {
+            val tmpDir = java.io.File(tempRoot, "tmp").apply { mkdirs() }
+            java.io.File(tmpDir, "temp_vid.mp4").writeBytes(ByteArray(2048))
+            java.io.File(tempRoot, "empty.mp4").createNewFile()
+            java.io.File(tempRoot, "partial.mp4.part").writeBytes(ByteArray(2048))
+            java.io.File(tempRoot, "frag.mp4.part-Frag3").writeBytes(ByteArray(2048))
+            java.io.File(tempRoot, ".hidden.mp4").writeBytes(ByteArray(2048))
+            val valid =
+                java.io.File(tempRoot, "Finished Video [vidOk].mp4").apply {
+                    writeBytes(ByteArray(4096))
+                }
+
+            val scanned =
+                PlaylistDownloadTracker.scanLocalDirectories(listOf(tempRoot.absolutePath))
+            assertEquals(1, scanned.size)
+            assertEquals(valid.absolutePath, scanned.first().path)
+            assertEquals("vidOk", scanned.first().bracketedId)
+            assertEquals(4096L, scanned.first().sizeBytes)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }

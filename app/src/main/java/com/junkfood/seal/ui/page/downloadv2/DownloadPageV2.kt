@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +55,8 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SignalCellularConnectedNoInternet4Bar
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -220,6 +224,8 @@ private data class PlaylistQueueSummary(
     val totalInQueue: Int,
     val completedCount: Int,
     val activeCount: Int,
+    val pausedCount: Int,
+    val errorTasks: List<Task>,
     val retryableTasks: List<Task>,
 )
 
@@ -233,6 +239,8 @@ sealed interface UiAction {
     data object CopyVideoURL : UiAction
 
     data class OpenVideoURL(val url: String) : UiAction
+
+    data object Pause : UiAction
 
     data object Cancel : UiAction
 
@@ -313,9 +321,21 @@ fun DownloadPageV2(
             val count = downloader.cancelAll()
             if (count > 0) context.makeToast(context.getString(R.string.canceled_count, count))
         },
+        onPauseAll = {
+            val count = downloader.pauseAll()
+            if (count > 0) context.makeToast(context.getString(R.string.paused_count, count))
+        },
+        onResumeAllPaused = {
+            checkPermissionsAndRun {
+                val count = downloader.resumeAllPaused()
+                if (count > 0) context.makeToast(context.getString(R.string.resumed_count, count))
+            }
+        },
         onResumeAll = {
-            val count = downloader.resumeAllRetryable()
-            if (count > 0) context.makeToast(context.getString(R.string.resumed_count, count))
+            checkPermissionsAndRun {
+                val count = downloader.resumeAllRetryable()
+                if (count > 0) context.makeToast(context.getString(R.string.resumed_count, count))
+            }
         },
         onClearCompleted = { downloader.clearCompleted() },
         onClearFailed = { downloader.clearCanceledAndError() },
@@ -330,7 +350,17 @@ fun DownloadPageV2(
                 )
             }
         },
-        onRetryTasks = { tasks -> tasks.forEach(downloader::restart) },
+        onPausePlaylist = { playlistUrl ->
+            val count = downloader.pausePlaylist(playlistUrl)
+            if (count > 0) context.makeToast(context.getString(R.string.paused_count, count))
+        },
+        onResumePlaylist = { playlistUrl ->
+            checkPermissionsAndRun {
+                val count = downloader.resumePlaylist(playlistUrl)
+                if (count > 0) context.makeToast(context.getString(R.string.resumed_count, count))
+            }
+        },
+        onRetryTasks = { tasks -> checkPermissionsAndRun { tasks.forEach(downloader::restart) } },
         onResumeMeteredClick = {
             pendingDownloadAction = { downloader.resumeNetworkPaused() }
             showMeteredNetworkDialog = true
@@ -338,9 +368,22 @@ fun DownloadPageV2(
     ) { task, action ->
         view.slightHapticFeedback()
         when (action) {
+            UiAction.Pause -> downloader.pauseTask(task)
             UiAction.Cancel -> downloader.cancel(task)
             UiAction.Delete -> downloader.remove(task)
-            UiAction.Resume -> downloader.restart(task)
+            UiAction.Resume -> {
+                val ds = downloader.getTaskStateMap()[task]?.downloadState
+                if (
+                    ds is Canceled &&
+                        ds.reason == CancelReason.Network &&
+                        !PreferenceUtil.isNetworkAvailableForDownload()
+                ) {
+                    pendingDownloadAction = { downloader.restart(task) }
+                    showMeteredNetworkDialog = true
+                } else {
+                    downloader.restart(task)
+                }
+            }
             UiAction.ShowLogs -> onNavigateToLogs(task.id)
             is UiAction.CopyErrorReport -> {
                 clipboardManager.setText(
@@ -444,6 +487,7 @@ fun DownloadPageV2(
                 pendingDownloadAction = null
             },
             onAllowOnceConfirm = {
+                downloader.setAllowMeteredOnce(true)
                 showMeteredNetworkDialog = false
                 pendingDownloadAction?.invoke()
                 pendingDownloadAction = null
@@ -481,10 +525,14 @@ fun DownloadPageImplV2(
     downloadCallback: () -> Unit = {},
     onMenuOpen: (() -> Unit) = {},
     onCancelAll: () -> Unit = {},
+    onPauseAll: () -> Unit = {},
+    onResumeAllPaused: () -> Unit = {},
     onResumeAll: () -> Unit = {},
     onClearCompleted: () -> Unit = {},
     onClearFailed: () -> Unit = {},
     onDownloadRemainingPlaylist: (String) -> Unit = {},
+    onPausePlaylist: (String) -> Unit = {},
+    onResumePlaylist: (String) -> Unit = {},
     onRetryTasks: (List<Task>) -> Unit = {},
     onResumeMeteredClick: () -> Unit = {},
     onActionPost: (Task, UiAction) -> Unit,
@@ -541,6 +589,12 @@ fun DownloadPageImplV2(
                             val ds = it.value.downloadState
                             ds is Running || ds is FetchingInfo || ds is Idle || ds is ReadyWithInfo
                         }
+                    val pausedCount =
+                        items.count {
+                            val ds = it.value.downloadState
+                            ds is Canceled && ds.reason != CancelReason.Update
+                        }
+                    val errorTasks = items.filter { it.value.downloadState is Error }.map { it.key }
                     val retryableTasks =
                         items
                             .filter { it.value.downloadState is Task.DownloadState.Restartable }
@@ -551,6 +605,8 @@ fun DownloadPageImplV2(
                         totalInQueue = items.size,
                         completedCount = completedCount,
                         activeCount = activeCount,
+                        pausedCount = pausedCount,
+                        errorTasks = errorTasks,
                         retryableTasks = retryableTasks,
                     )
                 }
@@ -731,10 +787,12 @@ fun DownloadPageImplV2(
                         ) { summary ->
                             PlaylistQueueSummaryBanner(
                                 summary = summary,
+                                onPause = { onPausePlaylist(summary.playlistUrl) },
+                                onResume = { onResumePlaylist(summary.playlistUrl) },
                                 onDownloadRemaining = {
                                     onDownloadRemainingPlaylist(summary.playlistUrl)
                                 },
-                                onRetryInterrupted = { onRetryTasks(summary.retryableTasks) },
+                                onRetryFailed = { onRetryTasks(summary.errorTasks) },
                             )
                         }
                     }
@@ -753,6 +811,13 @@ fun DownloadPageImplV2(
                                         ds is Idle ||
                                         ds is ReadyWithInfo
                                 }
+                            val hasPaused =
+                                taskDownloadStateMap.values.any {
+                                    val ds = it.downloadState
+                                    ds is Canceled &&
+                                        (ds.reason == CancelReason.Paused ||
+                                            ds.reason == CancelReason.Network)
+                                }
                             val hasRetryable =
                                 taskDownloadStateMap.values.any {
                                     it.downloadState is Task.DownloadState.Restartable
@@ -770,10 +835,13 @@ fun DownloadPageImplV2(
                                 isGridView = isGridView,
                                 sortMode = sortMode,
                                 hasActive = hasActive,
+                                hasPaused = hasPaused,
                                 hasRetryable = hasRetryable,
                                 hasCompleted = hasCompleted,
                                 hasFailedOrCanceled = hasFailedOrCanceled,
                                 onToggleView = { isGridView = !isGridView },
+                                onPauseAll = onPauseAll,
+                                onResumeAllPaused = onResumeAllPaused,
                                 onCancelAll = onCancelAll,
                                 onResumeAll = onResumeAll,
                                 onClearCompleted = onClearCompleted,
@@ -823,6 +891,11 @@ fun DownloadPageImplV2(
                                         downloadState = state.downloadState,
                                     )
                                 },
+                                actionButton = {
+                                    ListItemActionButton(downloadState = state.downloadState) {
+                                        onActionPost(task, it)
+                                    }
+                                },
                                 onButtonClick = { showActionSheet(task) },
                             )
                         }
@@ -862,11 +935,14 @@ fun DownloadPageImplV2(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaylistQueueSummaryBanner(
     summary: PlaylistQueueSummary,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onDownloadRemaining: () -> Unit,
-    onRetryInterrupted: () -> Unit,
+    onRetryFailed: () -> Unit,
 ) {
     val progress =
         if (summary.totalInQueue > 0) summary.completedCount.toFloat() / summary.totalInQueue
@@ -894,6 +970,13 @@ private fun PlaylistQueueSummaryBanner(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (summary.activeCount == 0 && summary.pausedCount > 0) {
+                    Text(
+                        text = stringResource(R.string.playlist_paused_count, summary.pausedCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
                     text = "${summary.completedCount}/${summary.totalInQueue}",
                     style = MaterialTheme.typography.labelMedium,
@@ -904,18 +987,38 @@ private fun PlaylistQueueSummaryBanner(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
             ) {
-                if (summary.retryableTasks.isNotEmpty()) {
-                    TextButton(onClick = onRetryInterrupted) {
+                if (summary.activeCount > 0) {
+                    TextButton(onClick = onPause) {
+                        Icon(
+                            imageVector = Icons.Rounded.Pause,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(text = stringResource(R.string.pause))
+                    }
+                } else if (summary.pausedCount > 0) {
+                    TextButton(onClick = onResume) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(text = stringResource(R.string.resume))
+                    }
+                }
+                if (summary.errorTasks.isNotEmpty()) {
+                    TextButton(onClick = onRetryFailed) {
                         Text(
                             text =
                                 stringResource(
                                     R.string.retry_interrupted_count,
-                                    summary.retryableTasks.size,
+                                    summary.errorTasks.size,
                                 )
                         )
                     }
@@ -1104,10 +1207,13 @@ fun SubHeader(
     isGridView: Boolean = true,
     sortMode: QueueSortMode = QueueSortMode.Status,
     hasActive: Boolean = false,
+    hasPaused: Boolean = false,
     hasRetryable: Boolean = false,
     hasCompleted: Boolean = false,
     hasFailedOrCanceled: Boolean = false,
     onToggleView: () -> Unit,
+    onPauseAll: () -> Unit = {},
+    onResumeAllPaused: () -> Unit = {},
     onCancelAll: () -> Unit = {},
     onResumeAll: () -> Unit = {},
     onClearCompleted: () -> Unit = {},
@@ -1172,11 +1278,29 @@ fun SubHeader(
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                 if (hasActive) {
                     DropdownMenuItem(
+                        text = { Text(stringResource(R.string.pause_all)) },
+                        leadingIcon = { Icon(Icons.Rounded.Pause, null) },
+                        onClick = {
+                            showMenu = false
+                            onPauseAll()
+                        },
+                    )
+                    DropdownMenuItem(
                         text = { Text(stringResource(R.string.cancel_all)) },
                         leadingIcon = { Icon(Icons.Outlined.Cancel, null) },
                         onClick = {
                             showMenu = false
                             onCancelAll()
+                        },
+                    )
+                }
+                if (hasPaused) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.resume_all_paused)) },
+                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                        onClick = {
+                            showMenu = false
+                            onResumeAllPaused()
                         },
                     )
                 }
@@ -1210,7 +1334,7 @@ fun SubHeader(
                         },
                     )
                 }
-                if (hasActive || hasRetryable || hasCompleted || hasFailedOrCanceled) {
+                if (hasActive || hasPaused || hasRetryable || hasCompleted || hasFailedOrCanceled) {
                     HorizontalDivider()
                 }
                 val sortEntries =
