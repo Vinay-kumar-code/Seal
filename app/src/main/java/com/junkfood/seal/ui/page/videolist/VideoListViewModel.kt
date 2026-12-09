@@ -7,7 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.junkfood.seal.R
 import com.junkfood.seal.database.backup.BackupUtil
+import com.junkfood.seal.database.backup.BackupUtil.BackupType
 import com.junkfood.seal.database.backup.BackupUtil.decodeToBackup
+import com.junkfood.seal.database.backup.BackupUtil.toJsonString
+import com.junkfood.seal.database.backup.BackupUtil.toURLListString
 import com.junkfood.seal.database.objects.DownloadedVideoInfo
 import com.junkfood.seal.util.DatabaseUtil
 import com.junkfood.seal.util.FileUtil.getFileSize
@@ -24,6 +27,13 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "VideoListViewModel"
 
+enum class LibrarySortMode {
+    Newest,
+    Oldest,
+    Title,
+    Size,
+}
+
 class VideoListViewModel : ViewModel() {
 
     private val mutableStateFlow = MutableStateFlow(VideoListViewState())
@@ -33,33 +43,53 @@ class VideoListViewModel : ViewModel() {
 
     private val _mediaInfoFlow = DatabaseUtil.getDownloadHistoryFlow()
 
+    val fileSizeMapFlow =
+        _mediaInfoFlow.flowOn(Dispatchers.IO).map { list ->
+            list.associate { it.id to it.videoPath.getFileSize() }
+        }
+
     val videoListFlow: Flow<List<DownloadedVideoInfo>> =
-        _mediaInfoFlow.map { it.reversed().sortedBy { info -> info.filterByType() } }
+        combine(_mediaInfoFlow, stateFlow, fileSizeMapFlow) { list, state, sizeMap ->
+            when (state.sortMode) {
+                LibrarySortMode.Newest ->
+                    list.sortedWith(
+                        compareByDescending<DownloadedVideoInfo> {
+                                if (it.timestamp > 0L) it.timestamp else it.id.toLong()
+                            }
+                            .thenByDescending { it.id }
+                    )
+                LibrarySortMode.Oldest ->
+                    list.sortedWith(
+                        compareBy<DownloadedVideoInfo> {
+                                if (it.timestamp > 0L) it.timestamp else it.id.toLong()
+                            }
+                            .thenBy { it.id }
+                    )
+                LibrarySortMode.Title -> list.sortedBy { it.videoTitle.lowercase() }
+                LibrarySortMode.Size ->
+                    list.sortedByDescending { info ->
+                        sizeMap[info.id]?.takeIf { it > 0L } ?: info.fileSize
+                    }
+            }.sortedBy { info -> info.filterByType() }
+        }
 
     val searchedVideoListFlow =
         videoListFlow.combine(stateFlow) { list, state ->
             if (!state.isSearching || state.searchText.isBlank()) list
             else
-                list.filter {
-                    state.searchText.let { text ->
-                        with(it) {
-                            videoTitle.contains(text, ignoreCase = true) ||
-                                videoAuthor.contains(text, ignoreCase = true) ||
-                                extractor.contains(text, ignoreCase = true) ||
-                                videoPath.contains(text, ignoreCase = true)
-                        }
-                    }
+                list.filter { info ->
+                    val text = state.searchText
+                    info.videoTitle.contains(text, ignoreCase = true) ||
+                        info.videoAuthor.contains(text, ignoreCase = true) ||
+                        info.extractor.contains(text, ignoreCase = true) ||
+                        info.playlistTitle.contains(text, ignoreCase = true) ||
+                        info.videoPath.contains(text, ignoreCase = true)
                 }
         }
 
     val filterSetFlow =
         searchedVideoListFlow.map { infoList ->
             mutableSetOf<String>().apply { infoList.forEach { this.add(it.extractor) } }
-        }
-
-    val fileSizeMapFlow =
-        videoListFlow.flowOn(Dispatchers.IO).map { list ->
-            list.associate { it.id to it.videoPath.getFileSize() }
         }
 
     fun clickVideoFilter() {
@@ -80,6 +110,10 @@ class VideoListViewModel : ViewModel() {
         else mutableStateFlow.update { it.copy(activeFilterIndex = index) }
     }
 
+    fun updateSortMode(sortMode: LibrarySortMode) {
+        mutableStateFlow.update { it.copy(sortMode = sortMode) }
+    }
+
     fun toggleSearch(isSearching: Boolean = !viewState.isSearching) {
         mutableStateFlow.update { it.copy(isSearching = isSearching, searchText = "") }
     }
@@ -91,6 +125,29 @@ class VideoListViewModel : ViewModel() {
     fun deleteDownloadHistory(infoList: List<DownloadedVideoInfo>, deleteFile: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             DatabaseUtil.deleteInfoList(infoList = infoList, deleteFile = deleteFile)
+        }
+    }
+
+    fun exportBackup(
+        infoList: List<DownloadedVideoInfo>,
+        type: BackupType,
+        onComplete: (String) -> Unit,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result =
+                when (type) {
+                    BackupType.DownloadHistory -> infoList.reversed().toJsonString()
+                    BackupType.URLList -> infoList.toURLListString()
+                    BackupType.FullBackup ->
+                        BackupUtil.exportFullBackupToJson(
+                            downloadHistory = infoList.reversed(),
+                            includeTemplates = true,
+                            includeCookies = false,
+                            includePreferences = true,
+                        )
+                    else -> infoList.reversed().toJsonString()
+                }
+            withContext(Dispatchers.Main) { onComplete(result) }
         }
     }
 
@@ -115,10 +172,7 @@ class VideoListViewModel : ViewModel() {
 
     private suspend fun importBackupFromText(string: String): Int {
         string.decodeToBackup().onSuccess {
-            return DatabaseUtil.importBackup(
-                backup = it,
-                types = setOf(BackupUtil.BackupType.DownloadHistory),
-            )
+            return DatabaseUtil.importBackup(backup = it, types = setOf(BackupType.FullBackup))
         }
         return 0
     }
@@ -144,5 +198,6 @@ class VideoListViewModel : ViewModel() {
         val audioFilter: Boolean = false,
         val isSearching: Boolean = false,
         val searchText: String = "",
+        val sortMode: LibrarySortMode = LibrarySortMode.Newest,
     )
 }

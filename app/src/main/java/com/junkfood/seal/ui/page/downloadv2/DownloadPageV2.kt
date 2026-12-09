@@ -1,7 +1,13 @@
 package com.junkfood.seal.ui.page.downloadv2
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.rememberSplineBasedDecay
@@ -32,12 +38,23 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SignalCellularConnectedNoInternet4Bar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FloatingActionButton
@@ -45,9 +62,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -82,15 +102,18 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.constraintlayout.compose.ConstraintLayout
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.junkfood.seal.R
 import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.download.Task
+import com.junkfood.seal.download.Task.CancelReason
 import com.junkfood.seal.download.Task.DownloadState.Canceled
 import com.junkfood.seal.download.Task.DownloadState.Completed
 import com.junkfood.seal.download.Task.DownloadState.Error
@@ -98,26 +121,35 @@ import com.junkfood.seal.download.Task.DownloadState.FetchingInfo
 import com.junkfood.seal.download.Task.DownloadState.Idle
 import com.junkfood.seal.download.Task.DownloadState.ReadyWithInfo
 import com.junkfood.seal.download.Task.DownloadState.Running
+import com.junkfood.seal.download.Task.TypeInfo
 import com.junkfood.seal.ui.common.HapticFeedback.slightHapticFeedback
 import com.junkfood.seal.ui.common.LocalDarkTheme
 import com.junkfood.seal.ui.common.LocalFixedColorRoles
 import com.junkfood.seal.ui.common.LocalWindowWidthState
 import com.junkfood.seal.ui.component.SealModalBottomSheet
+import com.junkfood.seal.ui.component.SealSearchBar
 import com.junkfood.seal.ui.component.SelectionGroupDefaults
 import com.junkfood.seal.ui.component.SelectionGroupItem
 import com.junkfood.seal.ui.component.SelectionGroupRow
-import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
+import com.junkfood.seal.ui.page.download.MeteredNetworkDialog
+import com.junkfood.seal.ui.page.download.NotificationPermissionDialog
 import com.junkfood.seal.ui.page.downloadv2.configure.Config
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialog
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
+import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel.Action
 import com.junkfood.seal.ui.page.downloadv2.configure.FormatPage
 import com.junkfood.seal.ui.page.downloadv2.configure.PlaylistSelectionPage
 import com.junkfood.seal.ui.page.downloadv2.configure.PreferencesMock
 import com.junkfood.seal.ui.svg.DynamicColorImageVectors
 import com.junkfood.seal.ui.svg.drawablevectors.download
 import com.junkfood.seal.ui.theme.SealTheme
+import com.junkfood.seal.util.CELLULAR_DOWNLOAD
 import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.FileUtil
+import com.junkfood.seal.util.NOTIFICATION
+import com.junkfood.seal.util.PreferenceUtil
+import com.junkfood.seal.util.PreferenceUtil.getBoolean
+import com.junkfood.seal.util.PreferenceUtil.updateBoolean
 import com.junkfood.seal.util.getErrorReport
 import com.junkfood.seal.util.makeToast
 import kotlinx.coroutines.CoroutineScope
@@ -125,6 +157,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -172,6 +207,22 @@ enum class Filter {
     }
 }
 
+enum class QueueSortMode {
+    Status,
+    Newest,
+    Oldest,
+    Title,
+}
+
+private data class PlaylistQueueSummary(
+    val playlistUrl: String,
+    val title: String,
+    val totalInQueue: Int,
+    val completedCount: Int,
+    val activeCount: Int,
+    val retryableTasks: List<Task>,
+)
+
 sealed interface UiAction {
     data class OpenFile(val filePath: String?) : UiAction
 
@@ -189,6 +240,8 @@ sealed interface UiAction {
 
     data object Resume : UiAction
 
+    data object ShowLogs : UiAction
+
     data class CopyErrorReport(val throwable: Throwable) : UiAction
 }
 
@@ -197,29 +250,98 @@ sealed interface UiAction {
 fun DownloadPageV2(
     modifier: Modifier = Modifier,
     onMenuOpen: (() -> Unit) = {},
+    onNavigateToLogs: ((String) -> Unit) = {},
     dialogViewModel: DownloadDialogViewModel,
     downloader: DownloaderV2 = koinInject(),
 ) {
     val view = LocalView.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
+
+    var showMeteredNetworkDialog by remember { mutableStateOf(false) }
+    var showNotificationPermissionDialog by remember { mutableStateOf(false) }
+    var askedNotificationThisSession by rememberSaveable { mutableStateOf(false) }
+    var pendingDownloadAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) {
+                NOTIFICATION.updateBoolean(false)
+            }
+            pendingDownloadAction?.invoke()
+            pendingDownloadAction = null
+        }
+
+    fun checkPermissionsAndRun(afterChecks: () -> Unit) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                NOTIFICATION.getBoolean() &&
+                !askedNotificationThisSession &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedNotificationThisSession = true
+            pendingDownloadAction = afterChecks
+            showNotificationPermissionDialog = true
+            return
+        }
+        if (!PreferenceUtil.isNetworkAvailableForDownload()) {
+            pendingDownloadAction = afterChecks
+            showMeteredNetworkDialog = true
+            return
+        }
+        afterChecks()
+    }
+
+    var preferences by remember {
+        mutableStateOf(DownloadUtil.DownloadPreferences.createFromPreferences())
+    }
+    var dialogConfig by remember { mutableStateOf(Config()) }
 
     DownloadPageImplV2(
         modifier = modifier,
         taskDownloadStateMap = downloader.getTaskStateMap(),
         downloadCallback = {
             view.slightHapticFeedback()
-            dialogViewModel.postAction(Action.ShowSheet())
+            checkPermissionsAndRun { dialogViewModel.postAction(Action.ShowSheet()) }
         },
         onMenuOpen = onMenuOpen,
+        onCancelAll = {
+            val count = downloader.cancelAll()
+            if (count > 0) context.makeToast(context.getString(R.string.canceled_count, count))
+        },
+        onResumeAll = {
+            val count = downloader.resumeAllRetryable()
+            if (count > 0) context.makeToast(context.getString(R.string.resumed_count, count))
+        },
+        onClearCompleted = { downloader.clearCompleted() },
+        onClearFailed = { downloader.clearCanceledAndError() },
+        onDownloadRemainingPlaylist = { playlistUrl ->
+            checkPermissionsAndRun {
+                dialogViewModel.postAction(
+                    Action.DownloadRemainingPlaylist(
+                        playlistUrl = playlistUrl,
+                        preferences = DownloadUtil.DownloadPreferences.createFromPreferences(),
+                        context = context,
+                    )
+                )
+            }
+        },
+        onRetryTasks = { tasks -> tasks.forEach(downloader::restart) },
+        onResumeMeteredClick = {
+            pendingDownloadAction = { downloader.resumeNetworkPaused() }
+            showMeteredNetworkDialog = true
+        },
     ) { task, action ->
         view.slightHapticFeedback()
         when (action) {
             UiAction.Cancel -> downloader.cancel(task)
             UiAction.Delete -> downloader.remove(task)
             UiAction.Resume -> downloader.restart(task)
+            UiAction.ShowLogs -> onNavigateToLogs(task.id)
             is UiAction.CopyErrorReport -> {
                 clipboardManager.setText(
                     AnnotatedString(getErrorReport(action.throwable, task.url))
@@ -250,9 +372,6 @@ fun DownloadPageV2(
         }
     }
 
-    var preferences by remember {
-        mutableStateOf(DownloadUtil.DownloadPreferences.createFromPreferences())
-    }
     val sheetValue by dialogViewModel.sheetValueFlow.collectAsStateWithLifecycle()
     val state by dialogViewModel.sheetStateFlow.collectAsStateWithLifecycle()
 
@@ -263,6 +382,8 @@ fun DownloadPageV2(
 
     LaunchedEffect(sheetValue) {
         if (sheetValue == DownloadDialogViewModel.SheetValue.Expanded) {
+            preferences = DownloadUtil.DownloadPreferences.createFromPreferences()
+            dialogConfig = Config()
             showDialog = true
         } else {
             launch { sheetState.hide() }.invokeOnCompletion { showDialog = false }
@@ -270,11 +391,10 @@ fun DownloadPageV2(
     }
 
     if (showDialog) {
-
         DownloadDialog(
             state = state,
             sheetState = sheetState,
-            config = Config(),
+            config = dialogConfig,
             preferences = preferences,
             onPreferencesUpdate = { preferences = it },
             onActionPost = { dialogViewModel.postAction(it) },
@@ -295,6 +415,47 @@ fun DownloadPageV2(
         }
 
         DownloadDialogViewModel.SelectionState.Idle -> {}
+    }
+
+    if (showNotificationPermissionDialog) {
+        NotificationPermissionDialog(
+            onDismissRequest = {
+                showNotificationPermissionDialog = false
+                NOTIFICATION.updateBoolean(false)
+                pendingDownloadAction?.invoke()
+                pendingDownloadAction = null
+            },
+            onPermissionGranted = {
+                showNotificationPermissionDialog = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    pendingDownloadAction?.invoke()
+                    pendingDownloadAction = null
+                }
+            },
+        )
+    }
+
+    if (showMeteredNetworkDialog) {
+        MeteredNetworkDialog(
+            onDismissRequest = {
+                showMeteredNetworkDialog = false
+                pendingDownloadAction = null
+            },
+            onAllowOnceConfirm = {
+                showMeteredNetworkDialog = false
+                pendingDownloadAction?.invoke()
+                pendingDownloadAction = null
+            },
+            onAllowAlwaysConfirm = {
+                CELLULAR_DOWNLOAD.updateBoolean(true)
+                downloader.resumeNetworkPaused()
+                showMeteredNetworkDialog = false
+                pendingDownloadAction?.invoke()
+                pendingDownloadAction = null
+            },
+        )
     }
 }
 
@@ -319,16 +480,89 @@ fun DownloadPageImplV2(
     taskDownloadStateMap: SnapshotStateMap<Task, Task.State>,
     downloadCallback: () -> Unit = {},
     onMenuOpen: (() -> Unit) = {},
+    onCancelAll: () -> Unit = {},
+    onResumeAll: () -> Unit = {},
+    onClearCompleted: () -> Unit = {},
+    onClearFailed: () -> Unit = {},
+    onDownloadRemainingPlaylist: (String) -> Unit = {},
+    onRetryTasks: (List<Task>) -> Unit = {},
+    onResumeMeteredClick: () -> Unit = {},
     onActionPost: (Task, UiAction) -> Unit,
 ) {
     var activeFilter by remember { mutableStateOf(Filter.All) }
-    val filteredMap by
-        remember(activeFilter) {
-            derivedStateOf { taskDownloadStateMap.filter { activeFilter.predict(it.toPair()) } }
-        }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    var sortMode by rememberSaveable { mutableStateOf(QueueSortMode.Status) }
+    var showSearchBar by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
+    val filteredList by
+        remember(activeFilter, sortMode, searchQuery) {
+            derivedStateOf {
+                val query = searchQuery.trim().lowercase()
+                val base =
+                    taskDownloadStateMap.entries
+                        .asSequence()
+                        .filter { activeFilter.predict(it.toPair()) }
+                        .filter { (task, state) ->
+                            query.isEmpty() ||
+                                state.viewState.title.lowercase().contains(query) ||
+                                state.viewState.uploader.lowercase().contains(query) ||
+                                state.viewState.playlistTitle.lowercase().contains(query) ||
+                                task.url.lowercase().contains(query)
+                        }
+                        .map { it.toPair() }
+                val comparator: Comparator<Pair<Task, Task.State>> =
+                    when (sortMode) {
+                        QueueSortMode.Status -> compareBy { it.second.downloadState }
+                        QueueSortMode.Newest -> compareByDescending { it.first.timeCreated }
+                        QueueSortMode.Oldest -> compareBy { it.first.timeCreated }
+                        QueueSortMode.Title -> compareBy { it.second.viewState.title.lowercase() }
+                    }
+                base.sortedWith(comparator).toList()
+            }
+        }
+
+    val playlistGroups =
+        remember(taskDownloadStateMap.toMap()) {
+            taskDownloadStateMap.entries
+                .filter { it.key.type is TypeInfo.Playlist }
+                .groupBy { (task, state) -> state.viewState.playlistUrl.ifBlank { task.url } }
+                .map { (playlistUrl, items) ->
+                    val title =
+                        items.firstNotNullOfOrNull { (task, state) ->
+                            state.viewState.playlistTitle
+                                .ifBlank {
+                                    (task.type as? TypeInfo.Playlist)?.playlistTitle.orEmpty()
+                                }
+                                .takeIf { it.isNotBlank() }
+                        } ?: playlistUrl
+                    val completedCount = items.count { it.value.downloadState is Completed }
+                    val activeCount =
+                        items.count {
+                            val ds = it.value.downloadState
+                            ds is Running || ds is FetchingInfo || ds is Idle || ds is ReadyWithInfo
+                        }
+                    val retryableTasks =
+                        items
+                            .filter { it.value.downloadState is Task.DownloadState.Restartable }
+                            .map { it.key }
+                    PlaylistQueueSummary(
+                        playlistUrl = playlistUrl,
+                        title = title,
+                        totalInQueue = items.size,
+                        completedCount = completedCount,
+                        activeCount = activeCount,
+                        retryableTasks = retryableTasks,
+                    )
+                }
+        }
+
+    val pausedOnMeteredCount =
+        taskDownloadStateMap.values.count {
+            val ds = it.downloadState
+            ds is Canceled && ds.reason == CancelReason.Network
+        }
+
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var selectedTask by remember { mutableStateOf<Task?>(null) }
     val view = LocalView.current
@@ -343,8 +577,8 @@ fun DownloadPageImplV2(
     }
 
     LaunchedEffect(selectedTask, taskDownloadStateMap.size) {
-        if (!taskDownloadStateMap.contains(selectedTask)) {
-            selectedTask == null
+        if (selectedTask != null && !taskDownloadStateMap.contains(selectedTask)) {
+            selectedTask = null
         }
     }
 
@@ -383,7 +617,15 @@ fun DownloadPageImplV2(
             CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(Modifier.height(with(LocalDensity.current) { headerOffset.toDp() }))
-                    Header(onMenuOpen = onMenuOpen, modifier = Modifier.padding(horizontal = 16.dp))
+                    Header(
+                        onMenuOpen = onMenuOpen,
+                        showSearch = showSearchBar,
+                        onToggleSearch = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                     SelectionGroupRow(
                         modifier =
                             Modifier.horizontalScroll(rememberScrollState())
@@ -419,6 +661,16 @@ fun DownloadPageImplV2(
                             }
                         }
                     }
+                    AnimatedVisibility(visible = showSearchBar) {
+                        SealSearchBar(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                            text = searchQuery,
+                            placeholderText = stringResource(R.string.search_queue_hint),
+                            onValueChange = { searchQuery = it },
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     if (headerOffset <= 0.1f && spacerHeight > 0f) {
                         HorizontalDivider(thickness = Dp.Hairline)
@@ -434,32 +686,109 @@ fun DownloadPageImplV2(
                             PaddingValues(start = 20.dp, end = 20.dp, bottom = 80.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    if (filteredMap.isNotEmpty()) {
+                    if (pausedOnMeteredCount > 0 && !CELLULAR_DOWNLOAD.getBoolean()) {
+                        item(key = "metered_banner", span = { GridItemSpan(maxLineSpan) }) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Row(
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector =
+                                            Icons.Outlined.SignalCellularConnectedNoInternet4Bar,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                                        text =
+                                            stringResource(
+                                                R.string.paused_metered_network_banner,
+                                                pausedOnMeteredCount,
+                                            ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    TextButton(onClick = onResumeMeteredClick) {
+                                        Text(stringResource(R.string.resume))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (playlistGroups.isNotEmpty()) {
+                        items(
+                            items = playlistGroups,
+                            key = { "playlist_summary_${it.playlistUrl}" },
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) { summary ->
+                            PlaylistQueueSummaryBanner(
+                                summary = summary,
+                                onDownloadRemaining = {
+                                    onDownloadRemainingPlaylist(summary.playlistUrl)
+                                },
+                                onRetryInterrupted = { onRetryTasks(summary.retryableTasks) },
+                            )
+                        }
+                    }
+
+                    if (filteredList.isNotEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             val videoCount =
-                                filteredMap.count {
-                                    !it.value.viewState.videoFormats.isNullOrEmpty()
+                                filteredList.count {
+                                    !it.second.viewState.videoFormats.isNullOrEmpty()
+                                }
+                            val hasActive =
+                                taskDownloadStateMap.values.any {
+                                    val ds = it.downloadState
+                                    ds is Running ||
+                                        ds is FetchingInfo ||
+                                        ds is Idle ||
+                                        ds is ReadyWithInfo
+                                }
+                            val hasRetryable =
+                                taskDownloadStateMap.values.any {
+                                    it.downloadState is Task.DownloadState.Restartable
+                                }
+                            val hasCompleted =
+                                taskDownloadStateMap.values.any { it.downloadState is Completed }
+                            val hasFailedOrCanceled =
+                                taskDownloadStateMap.values.any {
+                                    it.downloadState is Error || it.downloadState is Canceled
                                 }
                             SubHeader(
                                 modifier = Modifier,
                                 videoCount = videoCount,
-                                audioCount = filteredMap.size - videoCount,
+                                audioCount = filteredList.size - videoCount,
                                 isGridView = isGridView,
+                                sortMode = sortMode,
+                                hasActive = hasActive,
+                                hasRetryable = hasRetryable,
+                                hasCompleted = hasCompleted,
+                                hasFailedOrCanceled = hasFailedOrCanceled,
                                 onToggleView = { isGridView = !isGridView },
-                                onShowMenu = { context.makeToast("Not implemented yet!") },
+                                onCancelAll = onCancelAll,
+                                onResumeAll = onResumeAll,
+                                onClearCompleted = onClearCompleted,
+                                onClearFailed = onClearFailed,
+                                onSortModeChange = { sortMode = it },
                             )
                         }
                     }
 
                     if (isGridView) {
-                        items(
-                            items =
-                                filteredMap.toList().sortedBy { (_, state) -> state.downloadState },
-                            key = { (task, _) -> task.id },
-                        ) { (task, state) ->
+                        items(items = filteredList, key = { (task, _) -> task.id }) { (task, state)
+                            ->
                             with(state.viewState) {
                                 VideoCardV2(
-                                    modifier = Modifier.padding(bottom = 20.dp).padding(),
+                                    modifier = Modifier.padding(bottom = 20.dp),
                                     viewState = this,
                                     actionButton = {
                                         ActionButton(
@@ -481,8 +810,7 @@ fun DownloadPageImplV2(
                         }
                     } else {
                         items(
-                            items =
-                                filteredMap.toList().sortedBy { (_, state) -> state.downloadState },
+                            items = filteredList,
                             key = { (task, _) -> task.id },
                             span = { GridItemSpan(maxLineSpan) },
                         ) { (task, state) ->
@@ -502,7 +830,7 @@ fun DownloadPageImplV2(
                 }
             }
         }
-        if (filteredMap.isEmpty()) {
+        if (filteredList.isEmpty() && playlistGroups.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize()) {
                 DownloadQueuePlaceholder(
                     modifier =
@@ -535,49 +863,156 @@ fun DownloadPageImplV2(
 }
 
 @Composable
-fun Header(modifier: Modifier = Modifier, onMenuOpen: () -> Unit = {}) {
-    val windowWidthSizeClass = LocalWindowWidthState.current
-    when (windowWidthSizeClass) {
-        WindowWidthSizeClass.Expanded -> {
-            HeaderExpanded(modifier = modifier)
-        }
-        else -> {
-            HeaderCompact(modifier = modifier, onMenuOpen = onMenuOpen)
+private fun PlaylistQueueSummaryBanner(
+    summary: PlaylistQueueSummary,
+    onDownloadRemaining: () -> Unit,
+    onRetryInterrupted: () -> Unit,
+) {
+    val progress =
+        if (summary.totalInQueue > 0) summary.completedCount.toFloat() / summary.totalInQueue
+        else 0f
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.PlaylistPlay,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = summary.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${summary.completedCount}/${summary.totalInQueue}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (summary.retryableTasks.isNotEmpty()) {
+                    TextButton(onClick = onRetryInterrupted) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.retry_interrupted_count,
+                                    summary.retryableTasks.size,
+                                )
+                        )
+                    }
+                }
+                TextButton(onClick = onDownloadRemaining) {
+                    Text(text = stringResource(R.string.download_remaining_playlist))
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HeaderCompact(modifier: Modifier = Modifier, onMenuOpen: () -> Unit) {
+fun Header(
+    modifier: Modifier = Modifier,
+    showSearch: Boolean = false,
+    onToggleSearch: () -> Unit = {},
+    onMenuOpen: () -> Unit = {},
+) {
+    val windowWidthSizeClass = LocalWindowWidthState.current
+    when (windowWidthSizeClass) {
+        WindowWidthSizeClass.Expanded -> {
+            HeaderExpanded(
+                modifier = modifier,
+                showSearch = showSearch,
+                onToggleSearch = onToggleSearch,
+            )
+        }
+        else -> {
+            HeaderCompact(
+                modifier = modifier,
+                showSearch = showSearch,
+                onToggleSearch = onToggleSearch,
+                onMenuOpen = onMenuOpen,
+            )
+        }
+    }
+}
 
-    Row(modifier = modifier.height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onMenuOpen, modifier = Modifier) {
+@Composable
+private fun HeaderCompact(
+    modifier: Modifier = Modifier,
+    showSearch: Boolean,
+    onToggleSearch: () -> Unit,
+    onMenuOpen: () -> Unit,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onMenuOpen) {
             Icon(
                 imageVector = Icons.Outlined.Menu,
                 contentDescription = stringResource(R.string.show_navigation_drawer),
-                modifier = Modifier,
             )
         }
         Spacer(modifier = Modifier.width(4.dp))
         Text(
-            stringResource(R.string.download_queue),
+            text = stringResource(R.string.download_queue),
             style =
                 MaterialTheme.typography.titleLarge.copy(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Medium,
                 ),
+            modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onToggleSearch) {
+            Icon(
+                imageVector = if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
+                contentDescription = stringResource(R.string.search),
+            )
+        }
     }
 }
 
 @Composable
-private fun HeaderExpanded(modifier: Modifier = Modifier) {
-    Row(modifier = modifier.height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun HeaderExpanded(
+    modifier: Modifier = Modifier,
+    showSearch: Boolean,
+    onToggleSearch: () -> Unit,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Spacer(modifier = Modifier.width(4.dp))
         Text(
-            stringResource(R.string.download_queue),
+            text = stringResource(R.string.download_queue),
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
+            modifier = Modifier.weight(1f),
         )
+        IconButton(onClick = onToggleSearch) {
+            Icon(
+                imageVector = if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
+                contentDescription = stringResource(R.string.search),
+            )
+        }
     }
     Spacer(Modifier.height(4.dp))
 }
@@ -667,9 +1102,20 @@ fun SubHeader(
     videoCount: Int = 0,
     audioCount: Int = 0,
     isGridView: Boolean = true,
+    sortMode: QueueSortMode = QueueSortMode.Status,
+    hasActive: Boolean = false,
+    hasRetryable: Boolean = false,
+    hasCompleted: Boolean = false,
+    hasFailedOrCanceled: Boolean = false,
     onToggleView: () -> Unit,
-    onShowMenu: () -> Unit,
+    onCancelAll: () -> Unit = {},
+    onResumeAll: () -> Unit = {},
+    onClearCompleted: () -> Unit = {},
+    onClearFailed: () -> Unit = {},
+    onSortModeChange: (QueueSortMode) -> Unit = {},
 ) {
+    var showMenu by remember { mutableStateOf(false) }
+
     val text = buildString {
         if (videoCount > 0) {
             append(pluralStringResource(R.plurals.video_count, videoCount).format(videoCount))
@@ -711,16 +1157,84 @@ fun SubHeader(
 
         Spacer(Modifier.width(4.dp))
 
-        FilledIconButton(
-            onClick = onShowMenu,
-            modifier = Modifier.clearAndSetSemantics {}.size(32.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = containerColor),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.MoreVert,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
+        Box {
+            FilledIconButton(
+                onClick = { showMenu = true },
+                modifier = Modifier.size(32.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = containerColor),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MoreVert,
+                    contentDescription = stringResource(R.string.show_more_actions),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                if (hasActive) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.cancel_all)) },
+                        leadingIcon = { Icon(Icons.Outlined.Cancel, null) },
+                        onClick = {
+                            showMenu = false
+                            onCancelAll()
+                        },
+                    )
+                }
+                if (hasRetryable) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.retry_all_failed)) },
+                        leadingIcon = { Icon(Icons.Outlined.RestartAlt, null) },
+                        onClick = {
+                            showMenu = false
+                            onResumeAll()
+                        },
+                    )
+                }
+                if (hasCompleted) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.clear_completed)) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null) },
+                        onClick = {
+                            showMenu = false
+                            onClearCompleted()
+                        },
+                    )
+                }
+                if (hasFailedOrCanceled) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.clear_failed)) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteSweep, null) },
+                        onClick = {
+                            showMenu = false
+                            onClearFailed()
+                        },
+                    )
+                }
+                if (hasActive || hasRetryable || hasCompleted || hasFailedOrCanceled) {
+                    HorizontalDivider()
+                }
+                val sortEntries =
+                    listOf(
+                        QueueSortMode.Status to R.string.sort_by_status,
+                        QueueSortMode.Newest to R.string.sort_newest_first,
+                        QueueSortMode.Oldest to R.string.sort_oldest_first,
+                        QueueSortMode.Title to R.string.sort_by_title,
+                    )
+                sortEntries.forEach { (mode, labelRes) ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(labelRes)) },
+                        trailingIcon = {
+                            if (sortMode == mode) {
+                                Icon(Icons.Outlined.Check, null)
+                            }
+                        },
+                        onClick = {
+                            showMenu = false
+                            onSortModeChange(mode)
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -729,6 +1243,7 @@ internal class DownloadPageV2Test {
     private val mockDownloader =
         object : DownloaderV2 {
             private val map = mutableStateMapOf<Task, Task.State>()
+            override val isUpdatingYtdlp: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
             init {
                 val viewState =
@@ -800,13 +1315,12 @@ internal class DownloadPageV2Test {
     @Preview(name = "Light", uiMode = Configuration.UI_MODE_NIGHT_NO)
     @Preview(name = "Tablet", device = "spec:width=600dp,height=800dp,dpi=240")
     private fun Preview() {
-
         val downloader: DownloaderV2 = mockDownloader
         SealTheme {
-            Column() {
+            Column {
                 DownloadPageImplV2(
                     taskDownloadStateMap = downloader.getTaskStateMap(),
-                    onActionPost = { task, state -> },
+                    onActionPost = { _, _ -> },
                     onMenuOpen = {},
                 )
             }

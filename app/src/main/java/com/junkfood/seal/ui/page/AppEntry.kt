@@ -39,12 +39,13 @@ import com.junkfood.seal.ui.common.Route
 import com.junkfood.seal.ui.common.animatedComposable
 import com.junkfood.seal.ui.common.animatedComposableVariant
 import com.junkfood.seal.ui.common.arg
+import com.junkfood.seal.ui.common.argValue
 import com.junkfood.seal.ui.common.id
 import com.junkfood.seal.ui.common.slideInVerticallyComposable
 import com.junkfood.seal.ui.page.command.TaskListPage
 import com.junkfood.seal.ui.page.command.TaskLogPage
-import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.junkfood.seal.ui.page.downloadv2.DownloadPageV2
+import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.junkfood.seal.ui.page.settings.SettingsPage
 import com.junkfood.seal.ui.page.settings.about.AboutPage
 import com.junkfood.seal.ui.page.settings.about.CreditsPage
@@ -150,22 +151,41 @@ fun AppEntry(dialogViewModel: DownloadDialogViewModel) {
                             view.slightHapticFeedback()
                             scope.launch { drawerState.open() }
                         },
+                        onNavigateToLogs = { taskId ->
+                            navController.navigate(Route.TASK_LOG argValue taskId) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
-                animatedComposable(Route.DOWNLOADS) { VideoListPage { onNavigateBack() } }
+                animatedComposable(Route.DOWNLOADS) {
+                    VideoListPage(
+                        onReDownload = { url ->
+                            onNavigateBack()
+                            dialogViewModel.postAction(
+                                DownloadDialogViewModel.Action.ShowSheet(listOf(url))
+                            )
+                        },
+                        onNavigateBack = { onNavigateBack() },
+                    )
+                }
                 animatedComposableVariant(Route.TASK_LIST) {
                     TaskListPage(
                         onNavigateBack = onNavigateBack,
-                        onNavigateToDetail = { navController.navigate(Route.TASK_LOG id it) },
+                        onNavigateToDetail = { taskId ->
+                            navController.navigate(Route.TASK_LOG argValue taskId) {
+                                launchSingleTop = true
+                            }
+                        },
                     )
                 }
                 slideInVerticallyComposable(
-                    Route.TASK_LOG arg Route.TASK_HASHCODE,
-                    arguments = listOf(navArgument(Route.TASK_HASHCODE) { type = NavType.IntType }),
+                    Route.TASK_LOG arg Route.TASK_ID,
+                    arguments = listOf(navArgument(Route.TASK_ID) { type = NavType.StringType }),
                 ) {
                     TaskLogPage(
                         onNavigateBack = onNavigateBack,
-                        taskHashCode = it.arguments?.getInt(Route.TASK_HASHCODE) ?: -1,
+                        taskId = it.arguments?.getString(Route.TASK_ID).orEmpty(),
                     )
                 }
 
@@ -223,9 +243,6 @@ fun NavGraphBuilder.settingsGraph(
         }
         animatedComposable(Route.INTERACTION) { InteractionPreferencePage(onBack = onNavigateBack) }
         animatedComposable(Route.LANGUAGES) { LanguagePage { onNavigateBack() } }
-        animatedComposable(Route.DOWNLOAD_DIRECTORY) {
-            DownloadDirectoryPreferences { onNavigateBack() }
-        }
         animatedComposable(Route.TEMPLATE) {
             TemplateListPage(onNavigateBack = onNavigateBack) {
                 onNavigateTo(Route.TEMPLATE_EDIT id it)

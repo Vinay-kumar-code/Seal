@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.TextSnippet
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.Cancel
@@ -310,7 +311,16 @@ fun LazyListScope.ActionButtons(
             }
             item(key = "ErrorReportButton") {
                 ErrorReportButton(modifier = Modifier.animateItem()) {
-                    onActionPost(task, UiAction.CopyErrorReport(downloadState.throwable))
+                    val reportThrowable =
+                        if (
+                            downloadState.throwable.message.isNullOrBlank() &&
+                                downloadState.errorMessage.isNotBlank()
+                        ) {
+                            Throwable(downloadState.errorMessage)
+                        } else {
+                            downloadState.throwable
+                        }
+                    onActionPost(task, UiAction.CopyErrorReport(reportThrowable))
                 }
             }
         }
@@ -324,6 +334,12 @@ fun LazyListScope.ActionButtons(
                     onDismissRequest()
                 }
             }
+        }
+    }
+    item(key = "DownloadLogButton") {
+        DownloadLogButton(modifier = Modifier.animateItem()) {
+            onActionPost(task, UiAction.ShowLogs)
+            onDismissRequest()
         }
     }
     if (downloadState is DownloadState.Restartable || downloadState is Completed) {
@@ -501,6 +517,24 @@ fun ActionSheetInfo(modifier: Modifier = Modifier, task: Task, viewState: ViewSt
                     },
                     leadingIcon = {
                         Icon(imageVector = Icons.Outlined.AudioFile, contentDescription = null)
+                    },
+                )
+            }
+
+            if (playlistTitle.isNotBlank()) {
+                ActionSheetItem(
+                    text = {
+                        Text(
+                            text = stringResource(R.string.playlist),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(text = playlistTitle, style = MaterialTheme.typography.bodySmall)
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.PlaylistPlay,
+                            contentDescription = null,
+                        )
                     },
                 )
             }

@@ -26,18 +26,18 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.rememberModalBottomSheetState
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
@@ -50,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
@@ -84,8 +85,6 @@ import com.junkfood.seal.R
 import com.junkfood.seal.database.backup.BackupUtil
 import com.junkfood.seal.database.backup.BackupUtil.BackupDestination.Clipboard
 import com.junkfood.seal.database.backup.BackupUtil.BackupDestination.File
-import com.junkfood.seal.database.backup.BackupUtil.toJsonString
-import com.junkfood.seal.database.backup.BackupUtil.toURLListString
 import com.junkfood.seal.database.objects.DownloadedVideoInfo
 import com.junkfood.seal.ui.common.HapticFeedback.slightHapticFeedback
 import com.junkfood.seal.ui.common.LocalWindowWidthState
@@ -134,7 +133,11 @@ private const val TAG = "VideoListPage"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBack: () -> Unit) {
+fun VideoListPage(
+    viewModel: VideoListViewModel = koinViewModel(),
+    onReDownload: ((String) -> Unit)? = null,
+    onNavigateBack: () -> Unit,
+) {
     val viewState by viewModel.stateFlow.collectAsStateWithLifecycle()
     val fullVideoList by viewModel.videoListFlow.collectAsStateWithLifecycle(emptyList())
     val searchedVideoList by
@@ -159,7 +162,7 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
 
     val fileSizeMap by
         viewModel.fileSizeMapFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
-    val sheetState = rememberModalBottomSheetState(initialValue = ModalBottomSheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val hostState = remember { SnackbarHostState() }
 
     var currentVideoInfo by remember { mutableStateOf(DownloadedVideoInfo()) }
@@ -274,7 +277,7 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
         }
     }
 
-    LaunchedEffect(sheetState.targetValue, isSelectEnabled) {
+    LaunchedEffect(showBottomSheet, isSelectEnabled) {
         if (showBottomSheet || isSelectEnabled) {
             softKeyboardController?.hide()
         }
@@ -357,6 +360,27 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
                                         expanded = false
                                     },
                                 )
+                                HorizontalDivider()
+                                listOf(
+                                        LibrarySortMode.Newest to R.string.sort_newest_first,
+                                        LibrarySortMode.Oldest to R.string.sort_oldest_first,
+                                        LibrarySortMode.Title to R.string.sort_by_title,
+                                        LibrarySortMode.Size to R.string.sort_by_size,
+                                    )
+                                    .forEach { (mode, labelRes) ->
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(labelRes)) },
+                                            trailingIcon = {
+                                                if (viewState.sortMode == mode) {
+                                                    Icon(Icons.Outlined.Check, null)
+                                                }
+                                            },
+                                            onClick = {
+                                                viewModel.updateSortMode(mode)
+                                                expanded = false
+                                            },
+                                        )
+                                    }
                             }
                         }
                     }
@@ -524,6 +548,8 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
             onDismissRequest = {
                 scope.launch { sheetState.hide() }.invokeOnCompletion { showBottomSheet = false }
             },
+            onReDownload =
+                onReDownload?.let { callback -> { callback(currentVideoInfo.videoUrl) } },
             onDelete = { showRemoveDialog = true },
         )
     }
@@ -607,11 +633,11 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
         ExportDialog(onDismissRequest = { showExportDialog = false }, itemCount = list.size) {
             type,
             destination ->
-            list.backupToString(type).let {
+            viewModel.exportBackup(list, type) { exported ->
                 when (destination) {
-                    Clipboard -> clipboardManager.setText(AnnotatedString(it))
+                    Clipboard -> clipboardManager.setText(AnnotatedString(exported))
                     File -> {
-                        backupString = it
+                        backupString = exported
                         exportLauncher.launch(
                             BackupUtil.getDownloadHistoryExportFilename(context = context)
                         )
@@ -653,13 +679,5 @@ fun VideoListPage(viewModel: VideoListViewModel = koinViewModel(), onNavigateBac
             view.slightHapticFeedback()
             showImportDialog = false
         }
-    }
-}
-
-private fun List<DownloadedVideoInfo>.backupToString(type: BackupUtil.BackupType): String {
-    return when (type) {
-        BackupUtil.BackupType.DownloadHistory -> reversed().toJsonString()
-        BackupUtil.BackupType.URLList -> toURLListString()
-        else -> throw IllegalArgumentException()
     }
 }

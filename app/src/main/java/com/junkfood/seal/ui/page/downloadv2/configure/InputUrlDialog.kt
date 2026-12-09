@@ -86,7 +86,7 @@ fun InputUrlPage(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val urlList = remember { mutableStateListOf<String>() }
-    val savedLinks = remember(config) { mutableStateListOf<String>() }
+    val savedLinks = remember { mutableStateListOf<String>() }
 
     LaunchedEffect(Unit) {
         clipboardManager.getText()?.let {
@@ -95,7 +95,10 @@ fun InputUrlPage(
         }
     }
 
-    LaunchedEffect(config) { savedLinks.addAll(config.savedLinks) }
+    LaunchedEffect(config.savedLinks) {
+        savedLinks.clear()
+        savedLinks.addAll(config.savedLinks)
+    }
 
     InputUrlPageImpl(
         modifier = modifier,
@@ -256,8 +259,13 @@ private fun InputUrlPageImpl(
             FilledButtonWithIcon(
                 icon = Icons.AutoMirrored.Outlined.ArrowForward,
                 text = stringResource(R.string.proceed),
+                enabled = url.isNotBlank(),
             ) {
-                onActionPost(Action.ProceedWithURLs(listOf(url)))
+                val parsed =
+                    findURLsFromString(url).distinct().ifEmpty {
+                        url.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    }
+                onActionPost(Action.ProceedWithURLs(parsed))
             }
         }
     }

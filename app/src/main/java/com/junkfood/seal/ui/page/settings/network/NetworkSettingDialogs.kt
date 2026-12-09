@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.OfflineBolt
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VpnKey
 import androidx.compose.material3.AlertDialog
@@ -182,6 +184,104 @@ fun ProxyConfigurationDialog(onDismissRequest: () -> Unit = {}) {
             ConfirmButton {
                 PROXY_URL.updateString(proxyUrl)
                 onDismissRequest()
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QueueConcurrencyDialog(
+    initialValue: Int,
+    onDismissRequest: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var sliderValue by remember { mutableFloatStateOf(initialValue.coerceIn(1, 5).toFloat()) }
+    val count = sliderValue.roundToInt().coerceIn(1, 5)
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.dismiss)) }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(count)
+                    onDismissRequest()
+                }
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        icon = { Icon(Icons.Outlined.Layers, null) },
+        title = { Text(stringResource(R.string.queue_concurrency)) },
+        text = {
+            Column {
+                val interactionSource = remember { MutableInteractionSource() }
+                Text(text = stringResource(R.string.queue_concurrency_desc, count))
+                Spacer(modifier = Modifier.height(8.dp))
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { sliderValue = it },
+                    steps = 3,
+                    valueRange = 1f..5f,
+                    thumb = {
+                        SliderDefaults.Thumb(
+                            modifier = Modifier,
+                            interactionSource = interactionSource,
+                            thumbSize = DpSize(4.dp, 32.dp),
+                        )
+                    },
+                )
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AutoRetryCountDialog(
+    initialValue: Int,
+    onDismissRequest: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var sliderValue by remember { mutableFloatStateOf(initialValue.coerceIn(0, 3).toFloat()) }
+    val count = sliderValue.roundToInt().coerceIn(0, 3)
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.dismiss)) }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(count)
+                    onDismissRequest()
+                }
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        icon = { Icon(Icons.Outlined.Replay, null) },
+        title = { Text(stringResource(R.string.auto_retry_count)) },
+        text = {
+            Column {
+                val interactionSource = remember { MutableInteractionSource() }
+                Text(text = stringResource(R.string.auto_retry_count_desc, count))
+                Spacer(modifier = Modifier.height(8.dp))
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { sliderValue = it },
+                    steps = 2,
+                    valueRange = 0f..3f,
+                    thumb = {
+                        SliderDefaults.Thumb(
+                            modifier = Modifier,
+                            interactionSource = interactionSource,
+                            thumbSize = DpSize(4.dp, 32.dp),
+                        )
+                    },
+                )
             }
         },
     )

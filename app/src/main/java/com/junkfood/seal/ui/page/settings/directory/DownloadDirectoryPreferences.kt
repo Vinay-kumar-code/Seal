@@ -1,10 +1,9 @@
-@file:OptIn(ExperimentalPermissionsApi::class)
-
 package com.junkfood.seal.ui.page.settings.directory
 
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -52,6 +51,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,9 +71,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.PermissionStatus
-import com.google.accompanist.permissions.rememberPermissionState
+import androidx.core.content.ContextCompat
 import com.junkfood.seal.App
 import com.junkfood.seal.R
 import com.junkfood.seal.ui.common.booleanState
@@ -98,6 +96,8 @@ import com.junkfood.seal.util.DownloadUtil
 import com.junkfood.seal.util.FileUtil
 import com.junkfood.seal.util.FileUtil.getConfigDirectory
 import com.junkfood.seal.util.FileUtil.getExternalTempDir
+import com.junkfood.seal.util.FileUtil.getInternalTempDir
+import com.junkfood.seal.util.FileUtil.getSdcardTempDir
 import com.junkfood.seal.util.OUTPUT_TEMPLATE
 import com.junkfood.seal.util.PRIVATE_DIRECTORY
 import com.junkfood.seal.util.PreferenceUtil
@@ -110,6 +110,7 @@ import com.junkfood.seal.util.SDCARD_DOWNLOAD
 import com.junkfood.seal.util.SDCARD_URI
 import com.junkfood.seal.util.SUBDIRECTORY_EXTRACTOR
 import com.junkfood.seal.util.SUBDIRECTORY_PLAYLIST_TITLE
+import com.junkfood.seal.util.toFileSizeText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,7 +133,7 @@ enum class Directory {
     CUSTOM_COMMAND,
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadDirectoryPreferences(onNavigateBack: () -> Unit) {
 
@@ -177,8 +178,28 @@ fun DownloadDirectoryPreferences(onNavigateBack: () -> Unit) {
 
     var showOutputTemplateDialog by remember { mutableStateOf(false) }
 
-    val storagePermission =
-        rememberPermissionState(permission = Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    var tempFolderSizeBytes by remember { mutableStateOf(0L) }
+    LaunchedEffect(showClearTempDialog) {
+        tempFolderSizeBytes =
+            withContext(Dispatchers.IO) {
+                listOf(
+                        getExternalTempDir(),
+                        context.getSdcardTempDir(null),
+                        context.getInternalTempDir(),
+                    )
+                    .filter { it.exists() }
+                    .sumOf { dir ->
+                        dir.walkTopDown().filter { it.isFile && !it.isHidden }.sumOf { it.length() }
+                    }
+            }
+    }
+
+    val hasStoragePermission =
+        Build.VERSION.SDK_INT > 29 ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
     val showDirectoryAlert =
         Build.VERSION.SDK_INT >= 30 &&
             !Environment.isExternalStorageManager() &&
@@ -224,11 +245,15 @@ fun DownloadDirectoryPreferences(onNavigateBack: () -> Unit) {
             }
         }
 
+    val storagePermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) launcher.launch(null)
+        }
+
     fun openDirectoryChooser(directory: Directory = Directory.VIDEO) {
         editingDirectory = directory
-        if (Build.VERSION.SDK_INT > 29 || storagePermission.status == PermissionStatus.Granted)
-            launcher.launch(null)
-        else storagePermission.launchPermissionRequest()
+        if (hasStoragePermission) launcher.launch(null)
+        else storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
     Scaffold(
@@ -376,9 +401,16 @@ fun DownloadDirectoryPreferences(onNavigateBack: () -> Unit) {
                 }
             }
             item {
+                val baseDesc = stringResource(R.string.clear_temp_files_desc)
+                val fullDesc =
+                    if (tempFolderSizeBytes > 0L) {
+                        "$baseDesc (${tempFolderSizeBytes.toFloat().toFileSizeText()})"
+                    } else {
+                        baseDesc
+                    }
                 PreferenceItem(
                     title = stringResource(R.string.clear_temp_files),
-                    description = stringResource(R.string.clear_temp_files_desc),
+                    description = fullDesc,
                     icon = Icons.Outlined.FolderDelete,
                     onClick = { showClearTempDialog = true },
                 )

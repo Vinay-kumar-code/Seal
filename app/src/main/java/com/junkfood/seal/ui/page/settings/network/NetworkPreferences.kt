@@ -5,7 +5,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.OfflineBolt
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.SettingsEthernet
 import androidx.compose.material.icons.outlined.SignalCellular4Bar
 import androidx.compose.material.icons.outlined.SignalCellularConnectedNoInternet4Bar
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import com.junkfood.seal.R
+import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.ui.common.booleanState
 import com.junkfood.seal.ui.component.BackButton
 import com.junkfood.seal.ui.component.PreferenceInfo
@@ -34,19 +37,28 @@ import com.junkfood.seal.ui.component.PreferenceSubtitle
 import com.junkfood.seal.ui.component.PreferenceSwitch
 import com.junkfood.seal.ui.component.PreferenceSwitchWithDivider
 import com.junkfood.seal.util.ARIA2C
+import com.junkfood.seal.util.AUTO_RETRY_COUNT
 import com.junkfood.seal.util.CELLULAR_DOWNLOAD
 import com.junkfood.seal.util.COOKIES
 import com.junkfood.seal.util.CUSTOM_COMMAND
 import com.junkfood.seal.util.FORCE_IPV4
+import com.junkfood.seal.util.MAX_CONCURRENCY
 import com.junkfood.seal.util.PROXY
 import com.junkfood.seal.util.PreferenceUtil.getBoolean
+import com.junkfood.seal.util.PreferenceUtil.getInt
 import com.junkfood.seal.util.PreferenceUtil.updateBoolean
+import com.junkfood.seal.util.PreferenceUtil.updateInt
 import com.junkfood.seal.util.PreferenceUtil.updateValue
 import com.junkfood.seal.util.RATE_LIMIT
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NetworkPreferences(navigateToCookieProfilePage: () -> Unit = {}, onNavigateBack: () -> Unit) {
+fun NetworkPreferences(
+    navigateToCookieProfilePage: () -> Unit = {},
+    downloader: DownloaderV2 = koinInject(),
+    onNavigateBack: () -> Unit,
+) {
     val scrollBehavior =
         TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
             rememberTopAppBarState(),
@@ -56,6 +68,10 @@ fun NetworkPreferences(navigateToCookieProfilePage: () -> Unit = {}, onNavigateB
     var showConcurrentDownloadDialog by remember { mutableStateOf(false) }
     var showRateLimitDialog by remember { mutableStateOf(false) }
     var showProxyDialog by remember { mutableStateOf(false) }
+    var showConcurrencyLimitDialog by remember { mutableStateOf(false) }
+    var showAutoRetryDialog by remember { mutableStateOf(false) }
+    var maxConcurrency by remember { mutableStateOf(MAX_CONCURRENCY.getInt().coerceIn(1, 5)) }
+    var autoRetryCount by remember { mutableStateOf(AUTO_RETRY_COUNT.getInt().coerceIn(0, 3)) }
     var aria2c by remember { mutableStateOf(ARIA2C.getBoolean()) }
     var proxy by PROXY.booleanState
     var isCookiesEnabled by COOKIES.booleanState
@@ -111,8 +127,31 @@ fun NetworkPreferences(navigateToCookieProfilePage: () -> Unit = {}, onNavigateB
                         onClick = {
                             isDownloadWithCellularEnabled = !isDownloadWithCellularEnabled
                             updateValue(CELLULAR_DOWNLOAD, isDownloadWithCellularEnabled)
+                            if (isDownloadWithCellularEnabled) {
+                                downloader.resumeNetworkPaused()
+                            }
                         },
                     )
+                }
+                item {
+                    PreferenceItem(
+                        title = stringResource(R.string.queue_concurrency),
+                        description =
+                            stringResource(R.string.queue_concurrency_desc, maxConcurrency),
+                        icon = Icons.Outlined.Layers,
+                    ) {
+                        showConcurrencyLimitDialog = true
+                    }
+                }
+                item {
+                    PreferenceItem(
+                        title = stringResource(R.string.auto_retry_count),
+                        description =
+                            stringResource(R.string.auto_retry_count_desc, autoRetryCount),
+                        icon = Icons.Outlined.Replay,
+                    ) {
+                        showAutoRetryDialog = true
+                    }
                 }
 
                 item { PreferenceSubtitle(text = stringResource(id = R.string.advanced_settings)) }
@@ -186,5 +225,26 @@ fun NetworkPreferences(navigateToCookieProfilePage: () -> Unit = {}, onNavigateB
     }
     if (showProxyDialog) {
         ProxyConfigurationDialog { showProxyDialog = false }
+    }
+    if (showConcurrencyLimitDialog) {
+        QueueConcurrencyDialog(
+            initialValue = maxConcurrency,
+            onDismissRequest = { showConcurrencyLimitDialog = false },
+            onConfirm = { value ->
+                maxConcurrency = value
+                MAX_CONCURRENCY.updateInt(value)
+                downloader.refreshQueue()
+            },
+        )
+    }
+    if (showAutoRetryDialog) {
+        AutoRetryCountDialog(
+            initialValue = autoRetryCount,
+            onDismissRequest = { showAutoRetryDialog = false },
+            onConfirm = { value ->
+                autoRetryCount = value
+                AUTO_RETRY_COUNT.updateInt(value)
+            },
+        )
     }
 }

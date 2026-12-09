@@ -1,5 +1,7 @@
 package com.junkfood.seal.ui.common
 
+import android.net.Uri
+
 object Route {
 
     const val HOME = "home"
@@ -32,10 +34,12 @@ object Route {
     const val DONATE = "donate"
     const val TROUBLESHOOTING = "troubleshooting"
 
-    const val TASK_HASHCODE = "task_hashcode"
+    const val TASK_ID = "task_id"
     const val TEMPLATE_ID = "template_id"
 }
 
 infix fun String.arg(arg: String) = "$this/{$arg}"
 
 infix fun String.id(id: Int) = "$this/$id"
+
+infix fun String.argValue(value: String) = "$this/${Uri.encode(value)}"

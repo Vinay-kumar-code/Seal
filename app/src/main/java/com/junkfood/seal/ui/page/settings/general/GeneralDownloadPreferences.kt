@@ -1,7 +1,10 @@
 package com.junkfood.seal.ui.page.settings.general
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +19,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
@@ -45,6 +49,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberTopAppBarState
@@ -65,11 +70,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.PermissionStatus
-import com.google.accompanist.permissions.rememberPermissionState
+import androidx.core.content.ContextCompat
 import com.junkfood.seal.App
 import com.junkfood.seal.R
+import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.ui.common.booleanState
 import com.junkfood.seal.ui.component.BackButton
 import com.junkfood.seal.ui.component.ConfirmButton
@@ -105,10 +109,15 @@ import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
 
-@OptIn(ExperimentalPermissionsApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: () -> Unit) {
+fun GeneralDownloadPreferences(
+    downloader: DownloaderV2 = koinInject(),
+    onNavigateBack: () -> Unit,
+    navigateToTemplate: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
@@ -131,24 +140,27 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
         mutableStateOf(NotificationUtil.areNotificationsEnabled())
     }
 
-    val notificationPermission =
-        if (Build.VERSION.SDK_INT >= 33)
-            rememberPermissionState(permission = Manifest.permission.POST_NOTIFICATIONS) { status ->
-                if (!status) ToastUtil.makeToast(context.getString(R.string.permission_denied))
-                else isNotificationPermissionGranted = true
-            }
-        else null
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) ToastUtil.makeToast(context.getString(R.string.permission_denied))
+            else isNotificationPermissionGranted = true
+        }
+    val hasNotificationPermission =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
 
     var useDownloadArchive by DOWNLOAD_ARCHIVE.booleanState
     var showClearArchiveDialog by remember { mutableStateOf(false) }
     var showNotificationDialog by remember { mutableStateOf(false) }
     var archiveFileContent by remember { mutableStateOf("") }
 
-    val storagePermission =
-        rememberPermissionState(permission = Manifest.permission.WRITE_EXTERNAL_STORAGE)
-
     val isPermissionGranted =
-        Build.VERSION.SDK_INT > 29 || storagePermission.status == PermissionStatus.Granted
+        Build.VERSION.SDK_INT > 29 ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
 
     val scrollBehavior =
         TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
@@ -200,25 +212,36 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
                             }
                         },
                         onClick = {
+                            if (downloader.hasActiveTasks()) {
+                                ToastUtil.makeToast(
+                                    context.getString(R.string.ytdlp_update_paused_active_tasks)
+                                )
+                                return@PreferenceItem
+                            }
                             scope.launch {
-                                runCatching {
-                                        isUpdating = true
-                                        UpdateUtil.updateYtDlp()
-                                        ytdlpVersion = YT_DLP_VERSION.getString()
-                                    }
-                                    .onFailure { th ->
-                                        th.printStackTrace()
-                                        ToastUtil.makeToastSuspend(
-                                            App.context.getString(R.string.yt_dlp_update_fail)
-                                        )
-                                    }
-                                    .onSuccess {
-                                        ToastUtil.makeToastSuspend(
-                                            context.getString(R.string.yt_dlp_up_to_date) +
-                                                " (${YT_DLP_VERSION.getString()})"
-                                        )
-                                    }
-                                isUpdating = false
+                                downloader.setUpdatingYtdlp(true)
+                                try {
+                                    runCatching {
+                                            isUpdating = true
+                                            withContext(Dispatchers.IO) { UpdateUtil.updateYtDlp() }
+                                            ytdlpVersion = YT_DLP_VERSION.getString()
+                                        }
+                                        .onFailure { th ->
+                                            th.printStackTrace()
+                                            ToastUtil.makeToastSuspend(
+                                                App.context.getString(R.string.yt_dlp_update_fail)
+                                            )
+                                        }
+                                        .onSuccess {
+                                            ToastUtil.makeToastSuspend(
+                                                context.getString(R.string.yt_dlp_up_to_date) +
+                                                    " (${YT_DLP_VERSION.getString()})"
+                                            )
+                                        }
+                                } finally {
+                                    isUpdating = false
+                                    downloader.setUpdatingYtdlp(false)
+                                }
                             }
                         },
                         onClickLabel = stringResource(id = R.string.update),
@@ -248,7 +271,7 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
                             else Icons.Outlined.NotificationsActive,
                         isChecked = downloadNotification && isNotificationPermissionGranted,
                         onClick = {
-                            if (notificationPermission?.status is PermissionStatus.Denied) {
+                            if (!hasNotificationPermission && Build.VERSION.SDK_INT >= 33) {
                                 showNotificationDialog = true
                             } else if (isNotificationPermissionGranted) {
                                 if (downloadNotification) NotificationUtil.cancelAllNotifications()
@@ -416,7 +439,9 @@ fun GeneralDownloadPreferences(onNavigateBack: () -> Unit, navigateToTemplate: (
         NotificationPermissionDialog(
             onDismissRequest = { showNotificationDialog = false },
             onPermissionGranted = {
-                notificationPermission?.launchPermissionRequest()
+                if (Build.VERSION.SDK_INT >= 33) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
                 NOTIFICATION.updateBoolean(true)
                 downloadNotification = true
                 showNotificationDialog = false
@@ -504,6 +529,11 @@ fun DownloadArchiveDialog(
     onSaveChangesCallback: (String) -> Unit,
 ) {
     var editContent by remember { mutableStateOf(archiveFileContent) }
+    var filterQuery by remember { mutableStateOf("") }
+    val allEntries =
+        remember(editContent) {
+            editContent.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        }
 
     SealDialog(
         onDismissRequest = onDismissRequest,
@@ -518,15 +548,57 @@ fun DownloadArchiveDialog(
         title = { Text(text = stringResource(id = R.string.edit_file)) },
         text = {
             Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.archive_entry_count, allEntries.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = { editContent = allEntries.distinct().joinToString("\n") }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp).padding(end = 4.dp),
+                        )
+                        Text(text = stringResource(R.string.deduplicate_entries))
+                    }
+                }
+                OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    singleLine = true,
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    label = { Text(stringResource(R.string.filter_archive_entries)) },
+                )
                 val textStyle =
                     MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                val visibleValue =
+                    if (filterQuery.isBlank()) {
+                        editContent
+                    } else {
+                        allEntries
+                            .filter { it.contains(filterQuery.trim(), ignoreCase = true) }
+                            .joinToString("\n")
+                    }
 
                 OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
                     label = { Text(text = "archive.txt") },
-                    value = editContent,
-                    onValueChange = { str -> editContent = str },
+                    value = visibleValue,
+                    readOnly = filterQuery.isNotBlank(),
+                    onValueChange = { str ->
+                        if (filterQuery.isBlank()) {
+                            editContent = str
+                        }
+                    },
                     textStyle = textStyle,
-                    minLines = 10,
+                    minLines = 8,
                     maxLines = 10,
                 )
             }

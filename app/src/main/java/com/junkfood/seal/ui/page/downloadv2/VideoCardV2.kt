@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -102,6 +103,7 @@ fun VideoCardV2(
             thumbnailModel = thumbnailUrl,
             title = title,
             uploader = uploader,
+            playlistTitle = playlistTitle,
             duration = duration,
             fileSizeApprox = fileSizeApprox,
             stateIndicator = stateIndicator,
@@ -124,6 +126,7 @@ fun VideoListItem(
             thumbnailModel = thumbnailUrl,
             title = title,
             uploader = uploader,
+            playlistTitle = playlistTitle,
             duration = duration,
             fileSizeApprox = fileSizeApprox,
             stateIndicator = stateIndicator,
@@ -138,6 +141,7 @@ fun VideoListItem(
     thumbnailModel: Any? = null,
     title: String = "",
     uploader: String = "",
+    playlistTitle: String = "",
     duration: Int = 0,
     fileSizeApprox: Double = .0,
     stateIndicator: @Composable (() -> Unit)? = null,
@@ -158,6 +162,7 @@ fun VideoListItem(
                     modifier = Modifier,
                     title = title,
                     uploader = uploader,
+                    playlistTitle = playlistTitle,
                     contentPadding = PaddingValues(),
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -225,6 +230,7 @@ fun VideoCardV2(
     thumbnailModel: Any? = null,
     title: String = "",
     uploader: String = "",
+    playlistTitle: String = "",
     duration: Int = 0,
     fileSizeApprox: Double = .0,
     stateIndicator: @Composable (BoxScope.() -> Unit)? = null,
@@ -252,7 +258,12 @@ fun VideoCardV2(
                 )
             }
             Row(modifier = Modifier.fillMaxWidth()) {
-                TitleText(modifier = Modifier.weight(1f), title = title, uploader = uploader)
+                TitleText(
+                    modifier = Modifier.weight(1f),
+                    title = title,
+                    uploader = uploader,
+                    playlistTitle = playlistTitle,
+                )
                 IconButton(onButtonClick, modifier = Modifier.align(Alignment.CenterVertically)) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
@@ -337,6 +348,7 @@ private fun TitleText(
     modifier: Modifier = Modifier,
     title: String,
     uploader: String,
+    playlistTitle: String = "",
     contentPadding: PaddingValues = PaddingValues(12.dp),
 ) {
     Column(
@@ -350,14 +362,26 @@ private fun TitleText(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            modifier = Modifier.padding(top = 3.dp),
-            text = uploader,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (uploader.isNotBlank()) {
+            Text(
+                modifier = Modifier.padding(top = 3.dp),
+                text = uploader,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (playlistTitle.isNotBlank()) {
+            Text(
+                modifier = Modifier.padding(top = 2.dp),
+                text = playlistTitle,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

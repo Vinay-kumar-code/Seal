@@ -1,12 +1,19 @@
 package com.junkfood.seal.ui.page.downloadv2.configure
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.junkfood.seal.App
+import com.junkfood.seal.R
 import com.junkfood.seal.database.objects.CommandTemplate
 import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.download.Task
+import com.junkfood.seal.download.TaskFactory
+import com.junkfood.seal.util.DatabaseUtil
 import com.junkfood.seal.util.DownloadUtil
+import com.junkfood.seal.util.PlaylistDownloadTracker
 import com.junkfood.seal.util.PlaylistResult
+import com.junkfood.seal.util.ToastUtil
 import com.junkfood.seal.util.VideoInfo
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +83,12 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
             val preferences: DownloadUtil.DownloadPreferences,
         ) : Action
 
+        data class DownloadRemainingPlaylist(
+            val playlistUrl: String,
+            val preferences: DownloadUtil.DownloadPreferences,
+            val context: Context = App.context,
+        ) : Action
+
         data object Cancel : Action
     }
 
@@ -100,6 +113,7 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                 is Action.FetchPlaylist -> fetchPlaylist(this)
                 is Action.DownloadWithPreset -> downloadWithPreset(urlList, preferences)
                 is Action.RunCommand -> runCommand(url, template, preferences)
+                is Action.DownloadRemainingPlaylist -> downloadRemainingPlaylist(this)
                 Action.HideSheet -> hideDialog()
                 is Action.ShowSheet -> showDialog(this)
                 Action.Cancel -> cancel()
@@ -140,7 +154,11 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                         }
                     }
                     .onFailure { th ->
-                        mSheetStateFlow.update { SheetState.Error(action = action, throwable = th) }
+                        withContext(Dispatchers.Main) {
+                            mSheetStateFlow.update {
+                                SheetState.Error(action = action, throwable = th)
+                            }
+                        }
                     }
             }
         mSheetStateFlow.update { SheetState.Loading(taskKey = "FetchPlaylist_$url", job = job) }
@@ -194,6 +212,78 @@ class DownloadDialogViewModel(private val downloader: DownloaderV2) : ViewModel(
                 preferences = preferences,
             )
         downloader.enqueue(task)
+        hideDialog()
+    }
+
+    private fun downloadRemainingPlaylist(action: Action.DownloadRemainingPlaylist) {
+        viewModelScope.launch(Dispatchers.IO) {
+            DownloadUtil.getPlaylistOrVideoInfo(
+                    playlistURL = action.playlistUrl,
+                    downloadPreferences = action.preferences,
+                )
+                .onSuccess { info ->
+                    when (info) {
+                        is PlaylistResult -> {
+                            val totalCount = info.entries.orEmpty().size
+                            val history = DatabaseUtil.getDownloadHistoryList()
+                            val snapshot =
+                                PlaylistDownloadTracker.buildDownloadSnapshot(
+                                    context = action.context,
+                                    history = history,
+                                    queue = downloader.getTaskStateMap().toMap(),
+                                    playlistTitle = info.title,
+                                )
+                            val matches = PlaylistDownloadTracker.evaluatePlaylist(info, snapshot)
+                            val missingIndices =
+                                PlaylistDownloadTracker.selectUndownloadedIndices(
+                                    playlistResult = info,
+                                    matches = matches,
+                                    skipInQueue = true,
+                                )
+                            val alreadyDownloadedCount =
+                                matches.values.count { it.status.isAlreadyDownloaded }
+                            if (missingIndices.isEmpty()) {
+                                ToastUtil.makeToastSuspend(
+                                    action.context.getString(
+                                        R.string.playlist_all_downloaded_msg,
+                                        totalCount,
+                                    )
+                                )
+                            } else {
+                                TaskFactory.createWithPlaylistResult(
+                                        playlistUrl =
+                                            info.originalUrl
+                                                ?: info.webpageUrl
+                                                ?: action.playlistUrl,
+                                        indexList = missingIndices,
+                                        playlistResult = info,
+                                        preferences = action.preferences,
+                                    )
+                                    .forEach(downloader::enqueue)
+                                ToastUtil.makeToastSuspend(
+                                    action.context.getString(
+                                        R.string.playlist_queued_remaining_msg,
+                                        missingIndices.size,
+                                        alreadyDownloadedCount,
+                                    )
+                                )
+                            }
+                        }
+
+                        is VideoInfo -> {
+                            downloader.enqueue(
+                                Task(url = action.playlistUrl, preferences = action.preferences)
+                            )
+                        }
+                    }
+                }
+                .onFailure { th ->
+                    ToastUtil.makeToastSuspend(
+                        th.localizedMessage
+                            ?: action.context.getString(R.string.fetch_info_error_msg)
+                    )
+                }
+        }
     }
 
     private fun hideDialog() {

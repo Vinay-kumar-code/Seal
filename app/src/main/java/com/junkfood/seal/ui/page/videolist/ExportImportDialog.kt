@@ -87,6 +87,13 @@ fun ExportDialog(
                     }
                     item {
                         SingleSelectChip(
+                            selected = type == BackupType.FullBackup,
+                            onClick = { type = BackupType.FullBackup },
+                            label = { Text(stringResource(id = R.string.full_app_backup)) },
+                        )
+                    }
+                    item {
+                        SingleSelectChip(
                             selected = type == BackupType.URLList,
                             onClick = { type = BackupType.URLList },
                             label = { Text(text = stringResource(id = R.string.video_url)) },

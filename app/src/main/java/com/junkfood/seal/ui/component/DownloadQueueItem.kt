@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.outlined.Cancel
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -42,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -58,6 +62,7 @@ import com.junkfood.seal.ui.common.LocalWindowWidthState
 import com.junkfood.seal.ui.theme.PreviewThemeLight
 import com.junkfood.seal.ui.theme.harmonizeWith
 import com.junkfood.seal.ui.theme.harmonizeWithPrimary
+import com.junkfood.seal.util.PlaylistDownloadTracker.PlaylistEntryStatus
 import com.kyant.monet.LocalTonalPalettes
 import com.kyant.monet.TonalPalettes.Companion.toTonalPalettes
 import com.kyant.monet.dynamicColorScheme
@@ -76,10 +81,18 @@ fun PlaylistItem(
     imageModel: Any = R.drawable.sample,
     title: String = "sample title ".repeat(5),
     author: String? = "author sample ".repeat(5),
+    entryStatus: PlaylistEntryStatus = PlaylistEntryStatus.NotDownloaded,
     onClick: () -> Unit = {},
 ) {
+    val isDownloaded = entryStatus == PlaylistEntryStatus.Downloaded
     Surface(modifier = Modifier.fillMaxWidth().selectable(selected) { onClick() }) {
-        Row(modifier = modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .alpha(if (isDownloaded && !selected) 0.72f else 1f)
+        ) {
             Checkbox(
                 modifier =
                     Modifier.padding(start = 4.dp, end = 12.dp).align(Alignment.CenterVertically),
@@ -122,10 +135,68 @@ fun PlaylistItem(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (entryStatus != PlaylistEntryStatus.NotDownloaded) {
+                    val (bgColor, fgColor, icon, labelRes) =
+                        when (entryStatus) {
+                            PlaylistEntryStatus.Downloaded ->
+                                Tuple4(
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.onPrimaryContainer,
+                                    Icons.Outlined.CheckCircle,
+                                    R.string.status_downloaded,
+                                )
+                            PlaylistEntryStatus.InQueue ->
+                                Tuple4(
+                                    MaterialTheme.colorScheme.secondaryContainer,
+                                    MaterialTheme.colorScheme.onSecondaryContainer,
+                                    Icons.Outlined.Schedule,
+                                    R.string.status_in_queue,
+                                )
+                            PlaylistEntryStatus.FailedOrCanceled ->
+                                Tuple4(
+                                    MaterialTheme.colorScheme.errorContainer,
+                                    MaterialTheme.colorScheme.onErrorContainer,
+                                    Icons.Outlined.ErrorOutline,
+                                    R.string.status_not_completed,
+                                )
+                            PlaylistEntryStatus.NotDownloaded ->
+                                Tuple4(
+                                    Color.Transparent,
+                                    Color.Transparent,
+                                    Icons.Outlined.Schedule,
+                                    R.string.status_not_downloaded,
+                                )
+                        }
+                    Surface(
+                        modifier = Modifier.padding(top = 4.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = bgColor,
+                        contentColor = fgColor,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = stringResource(id = labelRes),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
+
+private data class Tuple4<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 @Preview

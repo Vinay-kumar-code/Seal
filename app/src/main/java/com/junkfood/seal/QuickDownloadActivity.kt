@@ -81,11 +81,6 @@ class QuickDownloadActivity : ComponentActivity() {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
-            } else {
-                setType(WindowManager.LayoutParams.TYPE_SYSTEM_ALERT)
-            }
         }
 
         if (Build.VERSION.SDK_INT < 33) {
@@ -101,9 +96,11 @@ class QuickDownloadActivity : ComponentActivity() {
                     darkTheme = LocalDarkTheme.current.isDarkTheme(),
                     isHighContrastModeEnabled = LocalDarkTheme.current.isHighContrastModeEnabled,
                 ) {
-                    var preferences by remember {
-                        mutableStateOf(DownloadUtil.DownloadPreferences.createFromPreferences())
-                    }
+                    var preferences by
+                        remember(sharedUrlCached) {
+                            mutableStateOf(DownloadUtil.DownloadPreferences.createFromPreferences())
+                        }
+                    val config = remember(sharedUrlCached) { Config() }
 
                     val sheetValue = viewModel.sheetValueFlow.collectAsStateWithLifecycle().value
 
@@ -134,7 +131,7 @@ class QuickDownloadActivity : ComponentActivity() {
                         DownloadDialog(
                             state = state,
                             sheetState = sheetState,
-                            config = Config(),
+                            config = config,
                             preferences = preferences,
                             onPreferencesUpdate = { preferences = it },
                             onActionPost = { viewModel.postAction(it) },

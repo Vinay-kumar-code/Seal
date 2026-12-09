@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.junkfood.seal.App
 import com.junkfood.seal.R
+import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.ui.common.Route
 import com.junkfood.seal.ui.common.booleanState
 import com.junkfood.seal.ui.component.PreferenceInfo
@@ -47,10 +48,12 @@ import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
 
 @Composable
 fun TroubleShootingPage(
     modifier: Modifier = Modifier,
+    downloader: DownloaderV2 = koinInject(),
     onNavigateTo: (String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -121,29 +124,40 @@ fun TroubleShootingPage(
                         }
                     },
                     onClick = {
+                        if (downloader.hasActiveTasks()) {
+                            context.makeToast(
+                                context.getString(R.string.ytdlp_update_paused_active_tasks)
+                            )
+                            return@PreferenceItem
+                        }
                         scope.launch(Dispatchers.IO) {
-                            runCatching {
-                                    isUpdating = true
-                                    UpdateUtil.updateYtDlp()
-                                    ytdlpVersion = YT_DLP_VERSION.getString()
-                                }
-                                .onFailure { th ->
-                                    th.printStackTrace()
-                                    withContext(Dispatchers.Main) {
-                                        context.makeToast(
-                                            App.context.getString(R.string.yt_dlp_update_fail)
-                                        )
+                            downloader.setUpdatingYtdlp(true)
+                            try {
+                                runCatching {
+                                        isUpdating = true
+                                        UpdateUtil.updateYtDlp()
+                                        ytdlpVersion = YT_DLP_VERSION.getString()
                                     }
-                                }
-                                .onSuccess {
-                                    withContext(Dispatchers.Main) {
-                                        context.makeToast(
-                                            context.getString(R.string.yt_dlp_up_to_date) +
-                                                " (${YT_DLP_VERSION.getString()})"
-                                        )
+                                    .onFailure { th ->
+                                        th.printStackTrace()
+                                        withContext(Dispatchers.Main) {
+                                            context.makeToast(
+                                                App.context.getString(R.string.yt_dlp_update_fail)
+                                            )
+                                        }
                                     }
-                                }
-                            isUpdating = false
+                                    .onSuccess {
+                                        withContext(Dispatchers.Main) {
+                                            context.makeToast(
+                                                context.getString(R.string.yt_dlp_up_to_date) +
+                                                    " (${YT_DLP_VERSION.getString()})"
+                                            )
+                                        }
+                                    }
+                            } finally {
+                                isUpdating = false
+                                downloader.setUpdatingYtdlp(false)
+                            }
                         }
                     },
                     onClickLabel = stringResource(id = R.string.update),
