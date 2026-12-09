@@ -1,17 +1,24 @@
-name: Build Release APK
+name: Build & Release APK
 
 on:
-  workflow_dispatch:
   push:
-    tags:
-      - 'v[0-9]*'
-      - '[0-9]*.[0-9]*'
+    branches:
+      - 'main'
+    paths:
+      - 'buildSrc/src/main/kotlin/Version.kt'
+      - 'app/build.gradle.kts'
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
 
     steps:
@@ -45,7 +52,41 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Resolve version and release status
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_BUILD="true"
+          else
+            VERSION_NAME="$(./gradlew -q :app:printVersionName --no-daemon | grep -Ev '^(To honour|Daemon will|Calculating|Configuration cache)' | tail -n 1 | tr -d '[:space:]')"
+            if [ -z "$VERSION_NAME" ]; then
+              echo "Failed to resolve version name from Gradle" >&2
+              exit 1
+            fi
+            TAG="v${VERSION_NAME}"
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              SHOULD_BUILD="true"
+            elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1 || gh release view "$TAG" >/dev/null 2>&1; then
+              echo "Release/tag ${TAG} already exists; skipping build."
+              SHOULD_BUILD="false"
+            else
+              SHOULD_BUILD="true"
+            fi
+          fi
+          IS_PRERELEASE="false"
+          if echo "$TAG" | grep -qiE '(-alpha|-beta|-rc)'; then
+            IS_PRERELEASE="true"
+          fi
+          echo "Resolved tag=${TAG}, should_build=${SHOULD_BUILD}, prerelease=${IS_PRERELEASE}"
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_build=${SHOULD_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+
       - name: Configure APK signing
+        if: steps.version.outputs.should_build == 'true'
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           KEY_ALIAS: ${{ secrets.ALIAS }}
@@ -77,9 +118,11 @@ jobs:
           } > "$GITHUB_WORKSPACE/keystore.properties"
 
       - name: Build Generic Release APKs
+        if: steps.version.outputs.should_build == 'true'
         run: ./gradlew assembleGenericRelease --no-daemon
 
       - name: Verify signed APKs
+        if: steps.version.outputs.should_build == 'true'
         run: |
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)"
           shopt -s nullglob
@@ -100,22 +143,15 @@ jobs:
         if: always()
         run: rm -f "$GITHUB_WORKSPACE/release-keystore.jks" "$GITHUB_WORKSPACE/keystore.properties"
 
-      - name: Upload APK Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: seal-release-apks
-          path: app/build/outputs/apk/generic/release/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Create GitHub Release for Version Tag
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Create GitHub Release and upload APKs
+        if: steps.version.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag_name }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
           PRERELEASE_FLAG=""
-          if echo "$TAG" | grep -qiE '(-alpha|-beta|-rc)'; then
+          if [ "$IS_PRERELEASE" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -123,8 +159,8 @@ jobs:
           else
             gh release create "$TAG" \
               app/build/outputs/apk/generic/release/*.apk \
+              --target "${{ github.sha }}" \
               --title "Seal $TAG" \
               --generate-notes \
-              --verify-tag \
               $PRERELEASE_FLAG
           fi
