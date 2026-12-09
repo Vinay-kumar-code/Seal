@@ -71,7 +71,22 @@ data class VideoInfo(
     @SerialName("requested_formats") val requestedFormats: List<Format>? = null,
     val filename: String? = null,
     @SerialName("_type") val type: String? = null,
-) : YoutubeDLInfo
+) : YoutubeDLInfo {
+    /**
+     * Returns a lightweight copy suitable for disk persistence in task backups by dropping large
+     * metadata fields (format lists, descriptions, caption maps, chapters) not needed to resume or
+     * record history.
+     */
+    fun toLightweightCopy(): VideoInfo =
+        copy(
+            formats = null,
+            description = null,
+            subtitles = emptyMap(),
+            automaticCaptions = emptyMap(),
+            tags = null,
+            chapters = null,
+        )
+}
 
 @Serializable
 data class Format(

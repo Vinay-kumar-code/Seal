@@ -144,18 +144,21 @@ object UpdateUtil {
         release: Release,
     ): Flow<DownloadStatus> =
         withContext(Dispatchers.IO) {
+            val latestApk = context.getLatestApk()
             val apkVersion =
-                context.packageManager
-                    .getPackageArchiveInfo(context.getLatestApk().absolutePath, 0)
-                    ?.versionName
-                    .toVersion()
+                if (latestApk.exists()) {
+                    context.packageManager
+                        .getPackageArchiveInfo(latestApk.absolutePath, 0)
+                        ?.versionName
+                        .toVersion()
+                } else {
+                    EMPTY_VERSION
+                }
 
             Log.d(TAG, apkVersion.toString())
 
             if (apkVersion >= release.name.toVersion()) {
-                return@withContext flow<DownloadStatus> {
-                    emit(DownloadStatus.Finished(context.getLatestApk()))
-                }
+                return@withContext flow<DownloadStatus> { emit(DownloadStatus.Finished(latestApk)) }
             }
 
             val abiList = Build.SUPPORTED_ABIS
@@ -163,15 +166,17 @@ object UpdateUtil {
 
             val targetUrl =
                 release.assets
-                    ?.find {
-                        return@find it.name?.contains(preferredArch) ?: false
-                    }
+                    ?.find { it.name?.contains(preferredArch) ?: false }
                     ?.browserDownloadUrl ?: return@withContext emptyFlow()
             val request = Request.Builder().url(targetUrl).build()
             try {
                 val response = client.newCall(request).execute()
+                if (!response.isSuccessful) {
+                    response.close()
+                    return@withContext emptyFlow()
+                }
                 val responseBody = response.body
-                return@withContext responseBody.downloadFileWithProgress(context.getLatestApk())
+                return@withContext responseBody.downloadFileWithProgress(latestApk)
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -198,19 +203,25 @@ object UpdateUtil {
                                     break
                                 }
 
-                                outputStream.channel
                                 outputStream.write(data, 0, bytes)
                                 progressBytes += bytes
-                                emit(
-                                    DownloadStatus.Progress(
-                                        percent = ((progressBytes * 100) / totalBytes).toInt()
-                                    )
-                                )
+                                val percent =
+                                    if (totalBytes > 0L) {
+                                        ((progressBytes * 100L) / totalBytes)
+                                            .coerceIn(0L, 100L)
+                                            .toInt()
+                                    } else {
+                                        0
+                                    }
+                                emit(DownloadStatus.Progress(percent = percent))
                             }
 
                             when {
-                                progressBytes < totalBytes -> throw Exception("missing bytes")
-                                progressBytes > totalBytes -> throw Exception("too many bytes")
+                                totalBytes > 0L && progressBytes < totalBytes ->
+                                    throw Exception("missing bytes")
+                                totalBytes > 0L && progressBytes > totalBytes ->
+                                    throw Exception("too many bytes")
+                                progressBytes <= 0L -> throw Exception("empty download")
                                 else -> deleteFile = false
                             }
                         }

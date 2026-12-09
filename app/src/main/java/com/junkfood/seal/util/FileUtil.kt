@@ -105,17 +105,57 @@ object FileUtil {
 
     @CheckResult
     fun scanFileToMediaLibraryPostDownload(title: String, downloadDir: String): List<String> =
-        File(downloadDir)
-            .walkTopDown()
-            .filter { it.isFile && it.absolutePath.contains(title) }
-            .map { it.absolutePath }
-            .toMutableList()
-            .apply {
-                MediaScannerConnection.scanFile(context, this.toList().toTypedArray(), null, null)
-                removeAll {
-                    it.contains(Regex(THUMBNAIL_REGEX)) || it.contains(Regex(SUBTITLE_REGEX))
+        resolveDownloadedFilesPostDownload(
+            printedPaths = emptyList(),
+            title = title,
+            videoId = "",
+            downloadDir = downloadDir,
+            downloadStartMs = 0L,
+        )
+
+    @CheckResult
+    fun resolveDownloadedFilesPostDownload(
+        printedPaths: List<String>,
+        title: String,
+        videoId: String,
+        downloadDir: String,
+        downloadStartMs: Long,
+    ): List<String> {
+        val exactFiles =
+            printedPaths
+                .asSequence()
+                .map { File(it.trim()) }
+                .filter { it.isFile && !it.isHidden }
+                .map { it.absolutePath }
+                .toList()
+
+        val scannedDirFiles =
+            File(downloadDir)
+                .takeIf { it.exists() && it.isDirectory }
+                ?.walkTopDown()
+                ?.filter { file ->
+                    if (!file.isFile || file.isHidden) return@filter false
+                    val path = file.absolutePath
+                    if (path.contains("${File.separator}tmp${File.separator}")) return@filter false
+                    val matchesId = videoId.isNotBlank() && file.name.contains("[$videoId]")
+                    val matchesTitle = title.isNotBlank() && path.contains(title)
+                    val isRecentlyModified =
+                        downloadStartMs > 0L && file.lastModified() >= downloadStartMs - 1_500L
+                    matchesId || matchesTitle || (exactFiles.isEmpty() && isRecentlyModified)
                 }
-            }
+                ?.map { it.absolutePath }
+                ?.toList() ?: emptyList()
+
+        val allMatched = (exactFiles + scannedDirFiles).distinct()
+        if (allMatched.isNotEmpty()) {
+            MediaScannerConnection.scanFile(context, allMatched.toTypedArray(), null, null)
+        }
+        return allMatched.filterNot {
+            it.contains(Regex(THUMBNAIL_REGEX)) || it.contains(Regex(SUBTITLE_REGEX))
+        }
+    }
+
+    fun sanitizeFileName(name: String): String = name.replace(Regex("""[\\/:*?"<>|]"""), "_").trim()
 
     fun scanDownloadDirectoryToMediaLibrary(downloadDir: String) =
         File(downloadDir)
@@ -177,7 +217,15 @@ object FileUtil {
 
     fun Context.getConfigDirectory(): File = cacheDir
 
-    fun Context.getConfigFile(suffix: String = "") = File(getConfigDirectory(), "config$suffix.txt")
+    fun Context.getConfigFile(suffix: String = ""): File {
+        val safeSuffix = suffix.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        return File(getConfigDirectory(), "config$safeSuffix.txt")
+    }
+
+    fun Context.getPrintedPathsFile(taskId: String): File {
+        val safeId = taskId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        return File(getConfigDirectory(), "paths_$safeId.txt")
+    }
 
     fun Context.getCookiesFile() = File(getConfigDirectory(), "cookies.txt")
 

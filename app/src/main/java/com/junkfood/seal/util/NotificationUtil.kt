@@ -146,6 +146,7 @@ object NotificationUtil {
     }
 
     fun makeServiceNotification(intent: PendingIntent, text: String? = null): Notification {
+        servicePendingIntent = intent
         serviceNotification =
             NotificationCompat.Builder(context, SERVICE_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_seal)
@@ -158,7 +159,23 @@ object NotificationUtil {
         return serviceNotification
     }
 
+    private var servicePendingIntent: PendingIntent? = null
+
+    fun updateServiceNotificationCount(active: Int, total: Int) {
+        if (!::serviceNotification.isInitialized) return
+        val title = context.getString(R.string.service_title)
+        val text = context.getString(R.string.service_active_downloads, active, total)
+        serviceNotification =
+            NotificationCompat.Builder(context, serviceNotification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .apply { servicePendingIntent?.let(::setContentIntent) }
+                .build()
+        notificationManager.notify(SERVICE_NOTIFICATION_ID, serviceNotification)
+    }
+
     fun updateServiceNotificationForPlaylist(index: Int, itemCount: Int) {
+        if (!::serviceNotification.isInitialized) return
         serviceNotification =
             NotificationCompat.Builder(context, serviceNotification)
                 .setContentTitle(context.getString(R.string.service_title) + " ($index/$itemCount)")

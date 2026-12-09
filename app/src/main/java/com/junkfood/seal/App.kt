@@ -17,7 +17,6 @@ import androidx.core.content.getSystemService
 import com.google.android.material.color.DynamicColors
 import com.junkfood.seal.download.DownloaderV2
 import com.junkfood.seal.download.DownloaderV2Impl
-import com.junkfood.seal.ui.page.download.HomePageViewModel
 import com.junkfood.seal.ui.page.downloadv2.configure.DownloadDialogViewModel
 import com.junkfood.seal.ui.page.settings.directory.Directory
 import com.junkfood.seal.ui.page.settings.network.CookiesViewModel
@@ -66,7 +65,6 @@ class App : Application() {
                 module {
                     single<DownloaderV2> { DownloaderV2Impl(androidContext()) }
                     viewModel { DownloadDialogViewModel(downloader = get()) }
-                    viewModel { HomePageViewModel() }
                     viewModel { CookiesViewModel() }
                     viewModel { VideoListViewModel() }
                 }
@@ -131,32 +129,47 @@ class App : Application() {
         lateinit var connectivityManager: ConnectivityManager
         lateinit var packageInfo: PackageInfo
 
-        var isServiceRunning = false
+        @Volatile var isServiceRunning = false
+        @Volatile private var isServiceBound = false
+        private val serviceLock = Any()
 
         private val connection =
             object : ServiceConnection {
                 override fun onServiceConnected(className: ComponentName, service: IBinder) {
-                    val binder = service as DownloadService.DownloadServiceBinder
                     isServiceRunning = true
                 }
 
-                override fun onServiceDisconnected(arg0: ComponentName) {}
+                override fun onServiceDisconnected(arg0: ComponentName) {
+                    synchronized(serviceLock) {
+                        isServiceRunning = false
+                        isServiceBound = false
+                    }
+                }
             }
 
         fun startService() {
-            if (isServiceRunning) return
-            Intent(context.applicationContext, DownloadService::class.java).also { intent ->
-                context.applicationContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            synchronized(serviceLock) {
+                if (isServiceBound || isServiceRunning) return
+                val intent = Intent(context.applicationContext, DownloadService::class.java)
+                isServiceBound =
+                    runCatching {
+                            context.applicationContext.bindService(
+                                intent,
+                                connection,
+                                Context.BIND_AUTO_CREATE,
+                            )
+                        }
+                        .getOrDefault(false)
             }
         }
 
         fun stopService() {
-            if (!isServiceRunning) return
-            try {
+            synchronized(serviceLock) {
+                if (!isServiceBound && !isServiceRunning) return
+                runCatching { context.applicationContext.unbindService(connection) }
+                    .onFailure { it.printStackTrace() }
                 isServiceRunning = false
-                context.applicationContext.run { unbindService(connection) }
-            } catch (e: Exception) {
-                e.printStackTrace()
+                isServiceBound = false
             }
         }
 

@@ -94,6 +94,7 @@ object TaskFactory {
 
         val taskList =
             indexEntryMap.map { (index, entry) ->
+                val playlistTitle = playlistResult.title.orEmpty()
                 val viewState =
                     Task.ViewState(
                         url = entry.url ?: "",
@@ -101,8 +102,22 @@ object TaskFactory {
                         duration = entry.duration?.roundToInt() ?: 0,
                         uploader = entry.uploader ?: entry.channel ?: playlistResult.channel ?: "",
                         thumbnailUrl = (entry.thumbnails?.lastOrNull()?.url) ?: "",
+                        extractorKey = playlistResult.extractorKey.orEmpty(),
+                        videoId = entry.id.orEmpty(),
+                        playlistTitle = playlistTitle,
+                        playlistUrl = playlistUrl,
                     )
-                val task = Task(url = playlistUrl, preferences = preferences, type = Task.TypeInfo.Playlist(index))
+                val task =
+                    Task(
+                        url = playlistUrl,
+                        preferences = preferences,
+                        type =
+                            Task.TypeInfo.Playlist(
+                                index = index,
+                                playlistTitle = playlistTitle,
+                                entryId = entry.id.orEmpty(),
+                            ),
+                    )
                 val state =
                     Task.State(downloadState = Idle, videoInfo = null, viewState = viewState)
                 TaskWithState(task, state)
